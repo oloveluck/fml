@@ -25,7 +25,26 @@
           ;; specified language does not have (warnings, each at its place); none for a map not parsed here
           [specification-notes (-> fml-map? (listof diagnostic?))]))
 
+;; A map's text is parsed once for a source name: a program applies one map to many resources,
+;; and each use asked for the parse again (brag: 3.5 ms for a map of one rule, all but 0.1 ms of
+;; a transform asked through the workspace). The AST is immutable and its positions and notes
+;; are kept by its identity, so the same answer is given again. Emptied at `parsed-limit` texts
+;; (an editor parses every keystroke's text); an error is not kept.
+(define parsed (make-hash))
+(define parsed-limit 256)
+
 (define (parse-fml src #:source [source #f])
+  (define name (and source (if (path? source) (path->string source) source)))
+  (define key (cons src name))
+  (or (hash-ref parsed key #f)
+      (let ([r (parse-fml/fresh src name)])
+        (when (ok? r)
+          (when (>= (hash-count parsed) parsed-limit) (hash-clear! parsed))
+          (hash-set! parsed key r))
+        r)))
+
+;; parse-fml/fresh : text source-name|#f -> (ok fml-map) | (err fml-error)
+(define (parse-fml/fresh src source)
   (with-handlers ([exn:fail? (lambda (e)
                                (define d (exn->diagnostic e 'fml #:source source))
                                (err (fml-error 'parse (diagnostic->string d) d)))])
@@ -34,7 +53,7 @@
     ;; a file with Windows line ends every note quoted the text some lines up
     (define text (regexp-replace* #rx"\r\n" src "\n"))
     (define-values (d locs) (syntax->datum/locs (g:parse (tokenize (open-input-string text)))))
-    (parameterize ([current-locs locs] [current-source (and source (if (path? source) (path->string source) source))])
+    (parameterize ([current-locs locs] [current-source source])
       (define m (lower-doc d))
       (hash-set! notes m (beyond-specification d text))
       (ok m))))
@@ -444,4 +463,15 @@ EOF
                                          "  src.a : string 0..1 default ('x') first as a where ((a = '(') or true) check (a.exists()) log (a) -> tgt.a = a share \"named\";\n"
                                          "  src -> tgt: b, c;\n"
                                          "}\n"))
-                '()))
+                '())
+  ;; a text is parsed once for a source name: the same map again (its positions and notes with it),
+  ;; another map for another name or another text; a text that does not parse is asked again
+  (let* ([text "/// url = \"http://x/StructureMap/once\"\n/// name = \"once\"\ngroup g(source s, target t) {\n  s.a as a where a.b -> t.a = a;\n}\n"]
+         [first (ok-value (parse-fml text #:source "once.map"))])
+    (check-eq? (ok-value (parse-fml text #:source "once.map")) first)
+    (check-eq? (ok-value (parse-fml text #:source (string->path "once.map"))) first)
+    (check-false (eq? (ok-value (parse-fml text #:source "other.map")) first))
+    (check-false (eq? (ok-value (parse-fml (string-append text "\n") #:source "once.map")) first))
+    (check-equal? (length (specification-notes (ok-value (parse-fml text #:source "once.map")))) 1)
+    (check-true (err? (parse-fml "map oops")))
+    (check-true (err? (parse-fml "map oops")))))

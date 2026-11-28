@@ -465,3 +465,16 @@ own `value`, which the group writes (it recursed for ever until that guard); ins
 is the primitive (`source-values`) and `tgt.value` its slot (`child-slot!`). The default copy is
 unchanged where no such group exists. `tests/reference-test.rkt` has the case; every corpus floor
 held, the map comparisons too.
+
+**A map's text is parsed once; an R4 program keeps its own types** (2026-11-28; found timing the
+languages from Python, the main repo's CLAUDE.md "The Python client, third pass").
+`parse-fml` remembers its answer by text and source name (parser/parse.rkt `parsed`, emptied at
+256 texts; an error is not kept): the AST is immutable and its positions and notes are kept by
+its identity. A program that applies one map to many resources asked for the parse each time —
+through the workspace's `artifacts` (which fhir-api's `transform` checks a map with) brag took
+3.5 ms for a map of one rule, all but 0.1 ms of a transform: 5.3 ms -> 0.5 ms from Python.
+`$transform` loads R5's types only when the program has loaded no FHIR version
+(operations.rkt, as support.rkt does): in an R4 process it loaded R5 beside R4, a quarter of a
+second of its first transform. Every corpus floor unchanged; tests 343 -> 350. Not done: a
+descent reader for the mapping language (loading brag's tables is 0.3 s of a process's first
+map).
