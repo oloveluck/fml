@@ -21,12 +21,11 @@
 ;;; loaded on demand); a validation issue is traced to the rule that wrote the element.
 
 (require (only-in fhir/suggest did-you-mean closest-names)
-         racket/contract racket/list racket/string racket/match
+         racket/contract racket/list racket/string racket/match racket/lazy-require
          (only-in fhir/serialize/lenient lenient-drops drop->string)
          "parser/ast.rkt"
          (only-in "transform.rkt" uses-types map-imports unresolved-imports transform-names run-map group-param url-leaf unknown-functions
                   current-empty-targets empty-where empty-where? empty-where-rule empty-value)
-         (only-in "parser/parse.rkt" specification-notes)
          (only-in fhir/diagnostic diagnostic diagnostic? attached-loc loc)
          "schema.rkt"
          (only-in fhir/model/introspect full-field-specs)
@@ -37,6 +36,11 @@
          (only-in json read-json jsexpr->string)
          (only-in fhirpath/print fhirpath->string)
          (only-in fhir/result/result ok? ok-value))
+
+;; a map's notes are the parser's (what its text wrote beyond the specification): asked when a map
+;; is CHECKED. Validating a result (`validate-result`) asks for none, so a program that only runs a
+;; built map and validates what it wrote never loads the parser.
+(lazy-require ["parser/parse.rkt" (specification-notes)])
 
 (provide (contract-out
           ;; check-map : map [#:source file] -> (listof diagnostic)   the static findings

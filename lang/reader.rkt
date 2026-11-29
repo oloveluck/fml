@@ -12,7 +12,9 @@ fml/base
          (only-in fml/error fml-error-diagnostic)
          (only-in fhir/diagnostic raise-diagnostic diagnostic-severity)
          (only-in fhir/model/registry type-registered?)
-         (only-in fml/check check-map))
+         (only-in fml/check check-map)
+         (only-in fml/located positions-of)
+         (only-in fml/structuremap fml->structuremap))
 
 (define (source-name src) (cond [(path? src) (path->string src)] [(string? src) src] [else #f]))
 (define (fml-read-syntax src in)
@@ -21,9 +23,11 @@ fml/base
   (cond
     [(ok? r)
      (check! (ok-value r) (source-name src))
-     ;; the text and its file go into the module too: the AST's positions do not survive being
-     ;; quoted into it, and `transform #:validate` reads them again to name a rule's line
-     (list (datum->syntax #f (list 'fml-map-form (ok-value r) text (source-name src))))]
+     ;; what the build computed goes into the module, which then parses nothing when it is loaded:
+     ;; the AST, where its nodes were written (a quoted AST is a copy, and the parser keeps places
+     ;; beside the AST by its nodes' identity — fml/located), the file's name, the StructureMap
+     (define m (ok-value r))
+     (list (datum->syntax #f (list 'fml-map-form m (positions-of m) (source-name src) (fml->structuremap m))))]
     [else (let ([d (fml-error-diagnostic (err-error r))])
             (if d (raise-diagnostic d) (error 'fml (format "~a" (err-error r)))))]))
 

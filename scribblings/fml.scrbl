@@ -591,7 +591,8 @@ qr2pat.map:7:1: fml transform error: the source is of type Observation, but grou
 
 Put @tt{#lang fml} on the first line of a map and the file is a Racket module, so a program can
 require it and call it. The map is checked when the program is built: a misspelt element stops the
-build, at its line.
+build, at its line. What the build read is kept in the built module, so a program that requires it
+parses nothing when it starts, and a rule that fails while the map runs is still named at its line.
 
 @racketblock[
 (require json "qr2pat.map")

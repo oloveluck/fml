@@ -8,8 +8,7 @@
 ;;; FHIRPath ASTs at parse time — `fml-fhirpath` carries the AST, not text (transform.rkt evaluates
 ;;; it directly; structuremap.rkt prints it back with fhirpath/print.rkt).
 
-(require racket/contract racket/match racket/string racket/list
-         (prefix-in g: "grammar.rkt")
+(require racket/contract racket/match racket/string racket/list racket/lazy-require
          "lexer.rkt"
          "ast.rkt"
          (only-in fhirpath/parser/ast lower)
@@ -17,6 +16,10 @@
          (only-in "../error.rkt" fml-error)
          (only-in fhirpath/print fhirpath->string)
          (only-in fhir/diagnostic exn->diagnostic diagnostic->string attach-loc! loc diagnostic diagnostic? raise-diagnostic))
+
+;; brag's parser of the grammar is loaded when a text is first parsed: the checker asks this
+;; module for a map's notes, and a program that only validates a built map's results parses nothing
+(lazy-require ["grammar.rkt" ([parse g:parse])])
 
 (provide (contract-out
           ;; (ok fml-map) | (err fml-error) — a parse error carries its diagnostic (positions in `source`)

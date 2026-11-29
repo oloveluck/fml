@@ -478,3 +478,34 @@ through the workspace's `artifacts` (which fhir-api's `transform` checks a map w
 second of its first transform. Every corpus floor unchanged; tests 343 -> 350. Not done: a
 descent reader for the mapping language (loading brag's tables is 0.3 s of a process's first
 map).
+
+**A built module keeps the map, its places and the StructureMap** (2026-11-29; the main repo's
+CLAUDE.md, "Modules that keep what their build computed", second part). A `#lang fml` module kept
+its AST, but a quoted AST is a copy and the parser keeps a rule's place beside the AST by the
+node's identity (fhir/diagnostic `attach-loc!`): so the module kept its TEXT too and parsed it
+again at the first transform, only for the places, and the module language loaded the parser, the
+checker and the terminology service to start. Measured first: of the 375 ms a program took to
+require one map, the grammar's parser, FHIRPath's reader, the terminology service and
+`racket/random` were over 200.
+- **located.rkt** (new): `positions-of` takes the places out of a parsed map as data — each
+  located node's ordinal in one fixed walk (itself, then its parts left to right; pairs, vectors,
+  prefab structs) with its loc — and `with-positions` puts them onto any equal copy by the same
+  walk. Its test and `tests/kept-module-test.rkt` hold it over the 58 corpus maps (802 places).
+- **lang/reader.rkt** emits `(fml-map-form ast positions source structuremap)`; **base.rkt**
+  quotes them: `fml` is the AST with its places put back (the map registered by canonical is that
+  one too), `structuremap` a literal, and `transform` runs it. The text is no longer in the module.
+- **Loaded on first use** (`lazy-require`): the checker (base.rkt: `validate-result`,
+  `profiles-from`, at the first `#:validate`); in transform.rkt the terminology service
+  (`translate` through a ConceptMap that is no block of the map, `memberOf()`, `%terminologies`)
+  and `racket/random` (`uuid()`: it brings the foreign-function library, 170 files); in
+  structuremap.rkt FHIRPath's reader (only `structuremap->fml` reads expression TEXT); in
+  parser/parse.rkt brag's parser of the grammar (at the first text parsed); in check.rkt the
+  parser's `specification-notes` (asked when a map is checked, not when a result is validated).
+`tests/kept-module-test.rkt`: a built module loads, and runs a transform, with none of the
+mapping-language parser, its grammar, the checker, FHIRPath's reader or the terminology service
+declared; `structuremap` is `fml->structuremap` of the text; a `check` that fails at run time is
+named at its line (`kept.map:10:`). With `with-positions` attaching nothing, 59 of its checks fail.
+Measured, one machine, back to back, best of 10, whole process (Racket alone 87 ms): a program
+that requires one map 375 -> 267-296 ms; fhir-examples' intake pipeline (FSH + this + CQL, with
+validation) 804 -> 644-726 ms. What a first transform still pays is the FHIR version's types
+(~140 ms), and a validated one the validator. Every corpus floor unchanged; tests 350 -> 484.

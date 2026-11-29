@@ -5,29 +5,28 @@
 ;;; procedure over a source resource (FHIR JSON, or a typed node), answering FHIR JSON — so a map
 ;;; composes with the other FHIR languages' modules; `#:structures` gives the StructureDefinitions of the
 ;;; map's logical models (a list of jsexprs, or a data source). Run the file to print the StructureMap.
+;;;
+;;; A map is parsed and checked when its module is BUILT (lang/reader.rkt), and the built module
+;;; holds what that gave: the AST, where each rule, source and target was written (located.rkt:
+;;; the parser keeps places beside the AST, which a copy of it does not have), and the
+;;; StructureMap. Loading it parses nothing and loads no parser; the checker and the validator
+;;; are loaded by the first `transform #:validate`.
 
 (require (for-syntax racket/base syntax/parse (only-in fml/parser/ast fml-map?))
-         (only-in fml/structuremap fml->structuremap)
+         racket/lazy-require
+         (only-in fml/located with-positions)
          (only-in fml/transform run-map uses-types register-structure-map! current-empty-targets)
          (only-in fhir/registry register-resources!)
          (only-in fhir/data-source current-data-source)
          (only-in fml/registry structures-source resource-node)
-         (only-in fhir/serialize/fhir-json write-fhir-json)
          (only-in fhir/serialize/lenient lenient-drops drops-message)
          (only-in racket/string string-join string-replace)
-         (only-in fhir/result/result ok? ok-value)
          (only-in fhir/model/node fhir?)
-         (only-in fml/check validate-result profiles-from)
-         (only-in fml/parser/parse parse-fml)
          (only-in fhir/diagnostic diagnostic->string diagnostic-severity)
          (only-in fhir/operation exn:fail:operation)
          (only-in racket/list append-map))
-
-;; located-map : map text|#f source|#f -> map   the map parsed again from its text, so its rules carry
-;; their positions (the module's quoted AST does not); the map itself when there is no text
-(define (located-map m text source)
-  (define r (and text (parse-fml text #:source source)))
-  (if (and r (ok? r)) (ok-value r) m))
+(lazy-require [fml/check (validate-result profiles-from)]
+              [fhir/serialize/fhir-json (write-fhir-json)])
 
 ;; check-result! : map result spec -> void   `transform #:validate`: the result held to its base type,
 ;; the profiles it claims and those the spec names (#t: none more; a canonical, an SD, an FSH
@@ -101,35 +100,37 @@
          (rename-out [fml-module-begin #%module-begin])
          fml-map-form)
 
-(define-syntax fml-map-form
-  (syntax-rules () [(_ ast) (quote ast)] [(_ ast text source) (quote ast)]))
+;; the reader's form means something only as a module's whole body
+(define-syntax (fml-map-form stx)
+  (raise-syntax-error #f "a #lang fml module's body, as its reader writes it; not an expression" stx))
 
-;; the module body the reader produces: exactly one (fml-map-form <fml-map>) — anything else is a
-;; precise error here, not a failure deep in the template
+;; the module body the reader produces: exactly one
+;; (fml-map-form <fml-map> <positions> <source name> <StructureMap>) — anything else is a precise
+;; error here, not a failure deep in the template
 (begin-for-syntax
   (define-syntax-class map-form
-    #:description "one (fml-map-form <map>) form, as the #lang fml reader writes it"
-    (pattern ((~datum fml-map-form) ast (~optional (~seq text source)))
+    #:description "one (fml-map-form <map> <positions> <source> <StructureMap>) form, as the #lang fml reader writes it"
+    (pattern ((~datum fml-map-form) ast positions source kept-structuremap)
              #:fail-unless (fml-map? (syntax->datum #'ast)) "not an FML map AST")))
 
 (define-syntax (fml-module-begin stx)
   (syntax-parse stx
     [(_ form:map-form)
      #'(#%module-begin
-        (define fml form)
-        (define located                                      ; the map with its rules' positions
-          (let ([m #f]) (lambda () (unless m (set! m (located-map fml (~? (quote form.text) #f) (~? (quote form.source) #f)))) m)))
+        ;; the map as it was parsed: the kept AST with its rules' places put back, so a rule error
+        ;; and a validation problem name their lines
+        (define fml (with-positions 'form.ast 'form.positions))
         (register-structure-map! fml)                        ; resolvable by its url in this process
-        (define structuremap (fml->structuremap fml))
+        (define structuremap 'form.kept-structuremap)
         (register-resources! (list structuremap) #:source (variable-reference->module-source (#%variable-reference)))
         (define (transform src #:structures [structures #f] #:strict? [strict? #f] #:validate [validate #f])
           (parameterize ([current-data-source (structures-source structures)])
             (uses-types fml)                                 ; the logical models, before the source is read
             (define node (as-node src strict?))
             (parameterize ([current-empty-targets (make-hasheq)])   ; which values came out empty
-              (define out (run-map (located) node))          ; positioned, so a rule error names its line
+              (define out (run-map fml node))
               (when validate
-                (check-result! (located) out validate (~? (quote form.source) #f)
+                (check-result! fml out validate 'form.source
                                (if (fhir? src) '() (lenient-drops src node))))
               out)))
         (provide fml structuremap transform)

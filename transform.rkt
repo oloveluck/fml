@@ -25,7 +25,7 @@
 ;;;   terminology service can see), uuid, and the datatype constructors c cc qty id cp append.
 ;;; A value assigned to a primitive element is coerced to it: "12345" into an integer element is 12345.
 
-(require racket/contract racket/match racket/list racket/string racket/random
+(require racket/contract racket/match racket/list racket/string racket/lazy-require
          "parser/ast.rkt"
          (only-in fhir/model/node fhir? fhir-ref fhir-type fhir-field-names)
          (only-in fhir/primitives/primitives primitive->jsexpr)
@@ -41,8 +41,6 @@
          (only-in fhir/canonical canonical-url)
          (only-in fhir/data-source current-data-source data-source-all)
          (only-in "structuremap.rkt" structuremap->fml)
-         (only-in fhir/terminology/operations current-terminology-resolver)
-         (only-in fhir/terminology/service translate/json make-terminology/resolver)
          (only-in fhirpath/parser/ast fp-invoke fp-call fp-binop fp-unop fp-index fp-typeop fp-extern fp-desc fp-new)
          (only-in fhirpath/eval eval-fhirpath)
          (only-in fhirpath/functions function-known?)
@@ -51,6 +49,14 @@
          (only-in fhirpath/decimal fp-decimal? decimal->string)
          (only-in fhirpath/temporal-ops moment? moment-kind moment->string)
          (only-in fhir/serialize/to-json node->jsexpr))
+
+;; the terminology service answers `translate` through a ConceptMap that is no block of the map,
+;; and FHIRPath's memberOf() and %terminologies; a map that asks neither never loads it (it is a
+;; third of what loading the engine took). Likewise the system's random bytes, which only `uuid()`
+;; asks for (racket/random brings the foreign-function library: 170 files).
+(lazy-require [fhir/terminology/operations (current-terminology-resolver)]
+              [fhir/terminology/service (translate/json make-terminology/resolver)]
+              [racket/random (crypto-random-bytes)])
 
 (provide (contract-out
           ;; run-map : parsed map × typed source resource -> the target resource jsexpr

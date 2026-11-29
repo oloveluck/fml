@@ -188,7 +188,9 @@ on an error; `--format json` gives them as JSON.
 
 **As a module.** A file that starts with `#lang fml` is a Racket module providing `transform`
 (FHIR JSON in, FHIR JSON out; `#:structures` for logical models), `structuremap` and the AST.
-Requiring it registers its StructureMap, so the map is found by its canonical. The file is the map
+Requiring it registers its StructureMap, so the map is found by its canonical. A built module
+(`raco make`) keeps the parsed map, its rules' places and the StructureMap: loading it parses
+nothing, and a rule that fails when the map runs is still named at its line. The file is the map
 as written anywhere else, after one line: `#lang fml` then `/// url = '…'`, `/// name = '…'`, `uses …`,
 the groups; another module says `(require "intake.fml")` and calls `(transform qr)`.
 Without the `#lang fml` line, requiring the file fails with `default-load-handler: expected a
