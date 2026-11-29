@@ -509,3 +509,7 @@ Measured, one machine, back to back, best of 10, whole process (Racket alone 87 
 that requires one map 375 -> 267-296 ms; fhir-examples' intake pipeline (FSH + this + CQL, with
 validation) 804 -> 644-726 ms. What a first transform still pays is the FHIR version's types
 (~140 ms), and a validated one the validator. Every corpus floor unchanged; tests 350 -> 484.
+
+**The shared rule** (2026-11-29): base.rkt's reader form is `fhir/lang/kept`'s
+`define-reader-form`, and `tests/kept-module-test.rkt` builds and inspects its module with that
+module's `testing` helpers (the main repo's CLAUDE.md, "Third part"). No behaviour changed.

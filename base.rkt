@@ -10,10 +10,12 @@
 ;;; holds what that gave: the AST, where each rule, source and target was written (located.rkt:
 ;;; the parser keeps places beside the AST, which a copy of it does not have), and the
 ;;; StructureMap. Loading it parses nothing and loads no parser; the checker and the validator
-;;; are loaded by the first `transform #:validate`.
+;;; are loaded by the first `transform #:validate`. (The family's rule for module languages is
+;;; stated in fhir/lang/kept.)
 
 (require (for-syntax racket/base syntax/parse (only-in fml/parser/ast fml-map?))
          racket/lazy-require
+         (only-in fhir/lang/kept define-reader-form)
          (only-in fml/located with-positions)
          (only-in fml/transform run-map uses-types register-structure-map! current-empty-targets)
          (only-in fhir/registry register-resources!)
@@ -101,8 +103,7 @@
          fml-map-form)
 
 ;; the reader's form means something only as a module's whole body
-(define-syntax (fml-map-form stx)
-  (raise-syntax-error #f "a #lang fml module's body, as its reader writes it; not an expression" stx))
+(define-reader-form fml-map-form "fml")
 
 ;; the module body the reader produces: exactly one
 ;; (fml-map-form <fml-map> <positions> <source name> <StructureMap>) — anything else is a precise

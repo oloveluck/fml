@@ -12,7 +12,8 @@
 ;;;   4. over every corpus map: the positions taken from a parsed map, put onto a copy of it, are
 ;;;      the positions of the parsed map, node for node.
 
-(require rackunit racket/file racket/fasl racket/port compiler/cm
+(require rackunit racket/file racket/fasl racket/port
+         (submod fhir/lang/kept testing)
          (only-in fml/parser/parse parse-fml)
          (only-in fml/structuremap fml->structuremap)
          (only-in fml/located positions-of with-positions)
@@ -46,21 +47,21 @@
 (define good (qr '("gender" valueString . "female") '("born" valueDate . "1950-05-01")))
 (define unanswered (qr '("born" . #f)))                    ; the `check` of line 10 fails
 
-(define heavy '((lib "fml/parser/parse.rkt") (lib "fml/parser/grammar.rkt") (lib "fml/check.rkt")
-                (lib "fhirpath/parser/parse.rkt") (lib "fhir/terminology/service.rkt")))
+(define heavy '("fml/parser/parse.rkt" "fml/parser/grammar.rkt" "fml/check.rkt"
+                "fhirpath/parser/parse.rkt" "fhir/terminology/service.rkt"))
 
 ;; built : -> (values structuremap result declared-at-load declared-after-a-run failure)
 ;; the module built as `raco make` builds it, then loaded and run in a namespace of its own
 (define (built)
-  (parameterize ([current-namespace (make-base-empty-namespace)])
-    (managed-compile-zo file))
-  (parameterize ([current-namespace (make-base-empty-namespace)])
-    (define transform (dynamic-require file 'transform))
-    (define (declared) (filter (lambda (m) (module-declared? m #f)) heavy))
-    (define at-load (declared))
-    (define result (transform good))
-    (values (dynamic-require file 'structuremap) result at-load (declared)
-            (with-handlers ([(lambda (e) #t) values]) (transform unanswered)))))
+  (build! file)
+  (in-new-namespace
+   (lambda ()
+     (define transform (dynamic-require file 'transform))
+     (define (declared) (filter declared? heavy))
+     (define at-load (declared))
+     (define result (transform good))
+     (values (dynamic-require file 'structuremap) result at-load (declared)
+             (with-handlers ([(lambda (e) #t) values]) (transform unanswered))))))
 
 (define-values (structuremap result at-load after-run failure) (built))
 
