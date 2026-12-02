@@ -18,7 +18,7 @@
          (only-in fhir/model/schema field-spec? fs-name fs-kind fs-ftype ftype-type? ftype-type-name ftype-prim?
                   ftype-prim-code ftype-raw? type-schema-fields schema-field-choice-base)
          (only-in fhir/model/registry type-registered? type-schema-of)
-         (only-in fhir/spec-package spec-package-path))
+         (only-in fhir/release release-of release-types release-core-package load-release-types! release-in-force))
 
 (provide (contract-out
           [struct prim ([code string?])]
@@ -44,20 +44,17 @@
           ;; type-name->ty : a type name as written ("Quantity", "integer") -> Ty
           [type-name->ty (-> (or/c string? #f) any/c)]))
 
-;; 4.x is R4, 6.x the R6 ballot, anything else R5
-(define (types-module version)
-  (cond [(regexp-match? #rx"^4[.]" version) 'fhir/r4/schemas]
-        [(regexp-match? #rx"^6[.]" version) 'fhir/r6/types]
-        [else 'fhir/r5/schemas]))
-(define (core-package version)
-  (spec-package-path (case (types-module version)
-                       [(fhir/r4/schemas) "hl7.fhir.r4.core.tgz"] [(fhir/r6/types) "hl7.fhir.r6.core.tgz"]
-                       [else "hl7.fhir.r5.core.tgz"])
-                     #:optional? #t))
+;; release-for : version -> Release   the release a version names (the foundation's fhir/release:
+;; "4.0.1", "6.0.0", "R6" …); one that names none is read as R5, as a map with no version is
+(define (release-for version) (or (release-of version) (release-of "R5")))
+(define (types-module version) (release-types (release-for version)))
+(define (core-package version) (release-core-package (release-for version)))
+;; With no version, a release's types are loaded unless some release's are already: a type named
+;; Patient is not enough (a map's `uses` may have registered one as a logical model).
 (define (ensure-types! [version #f])
-  (cond [version (dynamic-require (types-module version) #f)]
-        [(type-registered? 'Patient) (void)]
-        [else (dynamic-require 'fhir/r5/schemas #f)])
+  (cond [version (load-release-types! (release-for version))]
+        [(release-in-force) (void)]
+        [else (load-release-types! (release-of "R5"))])
   (void))
 
 (struct prim (code) #:transparent)

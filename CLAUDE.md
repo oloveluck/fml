@@ -536,3 +536,20 @@ version: valid under R5 and R6, refused under R4 at the rule that wrote it. No p
 written for R6: it is held by that test and by fhir-mcp's `tests/r6-workspace-test.rkt`. Every
 corpus floor unchanged; tests 484 -> 490.
 
+
+
+**One table of versions** (2026-12-02; the main repo's CLAUDE.md, "Every version from every
+route"). `schema.rkt`'s `types-module`, `core-package` and `ensure-types!` read the foundation's
+`fhir/release` (they had their own patterns); `--fhir-version` takes what it reads (`6.0.0-ballot4`,
+`6.0.0`, `R6`); `check.rkt`'s `registered-fhir-version` is `release-in-force`.
+
+**A built map run by a program with no FHIR types** (found by fhir-examples' intake pipeline, once its
+modules were built before the test ran): the `#lang fml` reader loads R5's types only while a map is
+BUILT, and a program that then only required the built map loaded none. `uses-types` registered
+`http://hl7.org/fhir/StructureDefinition/Patient` as a logical model of that name, and
+`ensure-types!` took a type named Patient for a release's types: the source was read by the logical
+model, and `item.answer.value.code` of a coded answer answered nothing (the pipeline's Patient had
+no gender). `uses-types` loads a release's types before a `uses` of FHIR's own structures
+(`core-structure?`), and `ensure-types!` with no version asks `release-in-force`.
+`tests/kept-module-test.rkt` runs the built map in a process of its own (in the test's process the
+build has loaded the types, which is what hid it).

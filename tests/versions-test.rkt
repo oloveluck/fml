@@ -3,7 +3,7 @@
 ;;; versions-test.rkt — one map under FHIR R4, R5 and R6.
 ;;;
 ;;; The engine reads and writes by the types a process has loaded, one FHIR version to a process;
-;;; `raco fml … --fhir-version 4.0.1|5.0.0|6.0.0` says which (R5 unless said), so each version is
+;;; `raco fml … --fhir-version 4.0.1|5.0.0|6.0.0-ballot4` (a version as fhir/release reads one: `6.0.0` and `R6` too) says which (R5 unless said), so each version is
 ;;; run here as a command of its own. The map writes a MedicationRequest's medication as R5 and R6
 ;;; hold it (`medication.concept`); R4 holds it as `medicationCodeableConcept`, so under R4 the
 ;;; same map's result is refused by the check, at the rule that wrote it.
@@ -46,7 +46,7 @@
       (apply system*/exit-code (find-executable-path "racket") "-l-" "raco" "fml" args)))
   (values (get-output-string out) (get-output-string err) code))
 
-(for ([version (in-list '("5.0.0" "6.0.0"))])
+(for ([version (in-list '("5.0.0" "6.0.0" "6.0.0-ballot4" "R6"))])
   (test-case (format "FHIR ~a: the map runs, and its result is valid" version)
     (define-values (out err code) (fml map-file "--transform" form-file "--fhir-version" version))
     (check-equal? code 0 err)

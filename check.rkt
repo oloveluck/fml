@@ -30,7 +30,8 @@
          "schema.rkt"
          (only-in fhir/model/introspect full-field-specs)
          (only-in fhir/model/schema field-spec? fs-name fs-min)
-         (only-in fhir/model/registry type-registered? type-spec-of fhir-spec-url)
+         (only-in fhir/model/registry type-registered?)
+         (only-in fhir/release release-in-force release-name)
          (only-in fhir/serialize/from-json from-json)
          (only-in fhir/registry register-resources!)
          (only-in json read-json jsexpr->string)
@@ -109,11 +110,8 @@
 ;; registered-fhir-version : -> "R4" | "R5" | … | #f   the version of the registered core types
 ;; (their specification urls say: https://hl7.org/fhir/R5/patient.html)
 (define (registered-fhir-version)
-  (define spec (type-spec-of 'Patient))
-  (cond [(and spec (regexp-match #px"/fhir/(R[0-9]+[A-Z]?)/" (fhir-spec-url spec))) => cadr]
-        ;; a ballot has no release url: the R6 ballot's types name the build
-        [(and spec (regexp-match? #rx"^https?://build[.]fhir[.]org/" (fhir-spec-url spec))) "R6"]
-        [else #f]))
+  (define r (release-in-force))
+  (and r (release-name r)))
 ;; use-fhir-version : url -> "R4" | … | #f   the FHIR version a `uses` url names for a core
 ;; structure: a version after `|`, or between `/fhir/` and `/StructureDefinition/`
 (define (use-fhir-version url)

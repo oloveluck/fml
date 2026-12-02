@@ -12,7 +12,7 @@
 ;;;   4. over every corpus map: the positions taken from a parsed map, put onto a copy of it, are
 ;;;      the positions of the parsed map, node for node.
 
-(require rackunit racket/file racket/fasl racket/port
+(require rackunit racket/file racket/fasl racket/port racket/system
          (submod fhir/lang/kept testing)
          (only-in fml/parser/parse parse-fml)
          (only-in fml/structuremap fml->structuremap)
@@ -78,6 +78,43 @@
 (when (exn:fail? failure)
   (check-regexp-match #rx"kept[.]map:10:" (exn-message failure))
   (check-regexp-match #rx"born" (exn-message failure)))
+
+;; 5. a map of FHIR's own structures reads its source by FHIR's types, though the program that runs
+;; it has loaded none (its reader loads them only while it is built): `uses` of
+;; http://hl7.org/fhir/StructureDefinition/Patient was registered as a logical model of that name,
+;; and `answer.value.code` of a coded answer answered nothing — fhir-examples' intake pipeline,
+;; once its modules were built before it ran.
+(define coded-file
+  (write! "coded.map"
+          (string-append "#lang fml
+"
+                         "/// url = 'http://example.org/StructureMap/coded'
+/// name = 'Coded'
+
+"
+                         "uses \"http://hl7.org/fhir/StructureDefinition/QuestionnaireResponse\" as source
+"
+                         "uses \"http://hl7.org/fhir/StructureDefinition/Patient\" as target
+
+"
+                         "group main(source src : QuestionnaireResponse, target tgt : Patient) {
+"
+                         "  src.item as item where (linkId = 'gender') -> tgt.gender = (item.answer.value.code) \"gender\";
+"
+                         "}
+")))
+(build! coded-file)
+;; in a process of its own: building it here has loaded FHIR's types into this one
+(check-equal?
+ (with-output-to-string
+   (lambda ()
+     (system* (find-executable-path (find-system-path 'exec-file)) "-l" "racket/base" "-l" "json" "-e"
+              (format "~s" `(let ([transform (dynamic-require (string->path ,(path->string coded-file)) 'transform)])
+                              (write-json
+                               (transform (hasheq 'resourceType "QuestionnaireResponse" 'status "completed"
+                                                  'item (list (hasheq 'linkId "gender"
+                                                                      'answer (list (hasheq 'valueCoding (hasheq 'code "female")))))))))))))
+ "{\"gender\":\"female\",\"resourceType\":\"Patient\"}")
 
 (delete-directory/files dir)
 

@@ -7,7 +7,7 @@
 ;;;   raco fml <file.map> --transform <src.json>  run the map over a source resource, print the target
 ;;;       [--structures <file|dir>]               StructureDefinitions the map's `uses` resolve in
 ;;;                                               (logical models: a JSON file, a Bundle, or a directory)
-;;;       [--fhir-version 4.0.1|5.0.0|6.0.0]      the FHIR version the resources are read and written
+;;;       [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]      the FHIR version the resources are read and written
 ;;;                                               as (5.0.0 unless said; `check` takes it too)
 ;;;   raco fml check <file.map> [--structures <file|dir>] [--examples <file|dir>] [--profile <sd.json|fsh-dir|canonical>]...
 ;;;                                               the map against its structures: findings positioned in
@@ -18,6 +18,7 @@
 ;;; Exit codes: 0 ok · 1 FML error / regression · 2 usage.
 
 (require json racket/string
+         (only-in fhir/release release-of)
          (only-in racket/file file->string)
          (only-in fhir/serialize/fhir-json fhir-json->string)
          (only-in fml/parser/parse parse-fml)
@@ -71,8 +72,6 @@
 
 ;; current-fhir-version : the version `--fhir-version` names; R5 unless said
 (define current-fhir-version (make-parameter "5.0.0"))
-;; fhir-versions : the versions the command line takes
-(define fhir-versions '("4.0.1" "5.0.0" "6.0.0"))
 ;; in-version : version thunk -> any   the thunk with the version in force: its definitions are
 ;; what a `uses` resolves in and what a result is validated against (the types are loaded by
 ;; ensure-types!, where a resource is first read)
@@ -162,7 +161,7 @@
 
 (define (usage [code 2])                             ; --help: stdout, exit 0
   ((if (zero? code) printf eprintf)
-   "usage: raco fml <file.map> [--transform <source.json> [--structures <file|dir>] [--fhir-version 4.0.1|5.0.0|6.0.0] [--indent]]\n       raco fml check <file.map> [--structures <file|dir>] [--examples <file|dir>] [--profile <sd.json|fsh-dir|canonical>]... [--fhir-version 4.0.1|5.0.0|6.0.0]\n       raco fml --decompile <StructureMap.json>\n       raco fml --parse-corpus <dir>\n       raco fml --tck\n")
+   "usage: raco fml <file.map> [--transform <source.json> [--structures <file|dir>] [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4] [--indent]]\n       raco fml check <file.map> [--structures <file|dir>] [--examples <file|dir>] [--profile <sd.json|fsh-dir|canonical>]... [--fhir-version 4.0.1|5.0.0|6.0.0-ballot4]\n       raco fml --decompile <StructureMap.json>\n       raco fml --parse-corpus <dir>\n       raco fml --tck\n")
   (exit code))
 
 (module+ main
@@ -188,7 +187,7 @@
                     (cond [(null? as) h]
                           [(and (member (car as) '("--structures" "--examples")) (pair? (cdr as))) (loop (cddr as) (hash-set h (car as) (cadr as)))]
                           [(and (equal? (car as) "--profile") (pair? (cdr as))) (loop (cddr as) (hash-update h "--profile" (lambda (l) (append l (list (cadr as)))) '()))]
-                          [(and (equal? (car as) "--fhir-version") (pair? (cdr as)) (member (cadr as) fhir-versions))
+                          [(and (equal? (car as) "--fhir-version") (pair? (cdr as)) (release-of (cadr as)))
                            (loop (cddr as) (hash-set h (car as) (cadr as)))]
                           [else (usage)])))
      (in-version (hash-ref opts "--fhir-version" (current-fhir-version))
@@ -202,7 +201,7 @@
                           [(and (member (car as) '("--transform" "--structures")) (pair? (cdr as)))
                            (loop (cddr as) (hash-set h (car as) (cadr as)))]
                           [(equal? (car as) "--indent") (loop (cdr as) (hash-set h "--indent" 2))]
-                          [(and (equal? (car as) "--fhir-version") (pair? (cdr as)) (member (cadr as) fhir-versions))
+                          [(and (equal? (car as) "--fhir-version") (pair? (cdr as)) (release-of (cadr as)))
                            (loop (cddr as) (hash-set h (car as) (cadr as)))]
                           [else (usage)])))
      (unless (hash-ref opts "--transform" #f) (usage))

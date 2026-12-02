@@ -271,7 +271,14 @@
 ;; imports), and the values of their constants (`let name = expression;`) by name
 (struct ctx (map types maps constants))
 
+;; A `uses` of one of FHIR's own structures (http://hl7.org/fhir/StructureDefinition/Patient) is read
+;; by a FHIR version's types: they are loaded first when no version's are (R5's), so that the
+;; structure is not registered as a logical model of the same name. It was, when a built map ran in
+;; a program that had loaded no types (its reader loads them, but only while the map is built): the
+;; source was then read by that logical model, and a choice value (`answer.value`) answered nothing.
 (define (uses-types m)
+  (when (for/or ([u (in-list (fml-map-uses m))]) (core-structure? (fml-use-url u)))
+    (ensure-types!))
   (for/fold ([h (hash)]) ([u (in-list (fml-map-uses m))])
     (define url (canonical-url (fml-use-url u)))
     (define leaf (url-leaf url))
@@ -281,6 +288,10 @@
                     (and sd (register-structure-definition! sd)))]))
     (define h1 (if sym (hash-set h leaf sym) h))
     (if (and sym (fml-use-alias u)) (hash-set h1 (fml-use-alias u) sym) h1)))
+
+;; core-structure? : canonical -> boolean   one of FHIR's own definitions
+(define (core-structure? url)
+  (regexp-match? #rx"^https?://hl7[.]org/fhir/StructureDefinition/[A-Za-z]+$" (canonical-url url)))
 
 ;; url-leaf : canonical -> string   the last step of its path (`…/StructureDefinition/Patient|4.0.1`
 ;; -> "Patient"): the name a `uses` gives its type when it has no alias
