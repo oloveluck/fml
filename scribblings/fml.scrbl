@@ -567,6 +567,7 @@ This table is every form of the command.
       (list @c{raco fml map.map --transform src.json} "run the map over one piece of data; print the result")
       (list @c{  … --structures sds/} "where the definitions of your own shapes are (a file or a folder)")
       (list @c{  … --indent} "print the result over several lines")
+      (list @c{  … --fhir-version 6.0.0} "read and write as FHIR 4.0.1, 5.0.0 (unless said) or 6.0.0; check takes it too")
       (list @c{raco fml check map.map} "the map against its shapes")
       (list @c{  … --structures sds/} "as above")
       (list @c{  … --examples ex/} "convert each example and validate the result")
@@ -757,11 +758,15 @@ is @racketmodname[fml/workspace].
 @item{@bold{One transform is missing.} @tt{dateOp} is not implemented: the specification names it
 and leaves its inputs "to be documented". The check reports a rule that uses it, with the list of
 the ones there are. Date arithmetic is written in FHIRPath: @c{(d + 5 days)}.}
-@item{@bold{One version of FHIR.} Maps run over FHIR R5. Data from another version is read as far
-as it fits, and the run names each value it could not read. An element R5 dropped (R4's
-@tt{Composition.code}) is not an element here. A map that names another version
-(@c{uses "…/Patient|4.0.1"}) is checked and run against R5's type of that name, and the check says
-so in a warning.}
+@item{@bold{One version of FHIR at a time.} A run reads and writes one FHIR version: R5 at the
+command line unless @tt{--fhir-version 4.0.1}, @tt{5.0.0} or @tt{6.0.0} says another, a workspace's
+own version in a workspace, and in a Racket program the version whose types it loaded (R5's when
+it loaded none). Data from another version is read as far as it fits, and the run names each value
+it could not read. An element the version lacks (R4's @tt{Composition.code} under R5) is not an
+element. A map that names another version than the one in force
+(@c{uses "…/Patient|4.0.1"} under R5) is checked and run against the type of that name in force,
+and the check says so in a warning. R6 is FHIR's ballot (6.0.0-ballot4): no published map is
+written for it, so it is held here by this package's own tests.}
 @item{@bold{A condition that finds several things does not hold.} A @tt{where} or @tt{check} holds
 when its FHIRPath gives @tt{true}, or one thing that is not a Boolean. It does not hold when it
 gives @tt{false}, nothing, or several things.}

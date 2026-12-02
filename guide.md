@@ -175,7 +175,8 @@ convert) is reported at its line too.
 **Command line.** `raco fml` (the standalone build's `fml` takes the same arguments):
 ```
 raco fml map.map                                   # the StructureMap, as JSON
-raco fml map.map --transform source.json           # run it over one (R5) resource; the target JSON
+raco fml map.map --transform source.json           # run it over one resource; the target JSON
+raco fml map.map --transform source.json --fhir-version 6.0.0   # read and written as FHIR 4.0.1, 5.0.0 (unless said) or 6.0.0
 raco fml map.map --transform source.json --structures sds/   # over logical models: their StructureDefinitions
 raco fml check map.map --structures sds/ --examples ex/ --profile profile.json   # check; transform and validate
 raco fml --decompile StructureMap.json             # a StructureMap resource as the mapping language
@@ -233,9 +234,11 @@ instance of a logical model names its type in `resourceType` (`{"resourceType": 
   `(a.value.code)` `` — a Coding (an answer's `valueCoding`) assigned to a primitive element; the rule
   says which part of the object fits.
 - `` `x` is not an element of T``: the element name is misspelt, or belongs to another version of
-  FHIR (the engine targets R5: R4's `Composition.code`, `contributor` are gone).
+  FHIR (the command line reads R5 unless `--fhir-version` says 4.0.1 or 6.0.0; a workspace reads its
+  own version: R4's `Composition.code`, `contributor` are gone in R5).
 - `fml warning: the source's item[0].answer[0].valueDate ("01/05/1950") not read`: the source holds a
-  value that is not valid FHIR (a date written `01/05/1950`), or an element the R5 type lacks; the
+  value that is not valid FHIR (a date written `01/05/1950`), or an element the type lacks in the
+  FHIR version read; the
   map never saw it, so whatever it would have written is missing. Fix the source, or convert it in
   the map from a string. `transform #:strict? #t` makes it an error; a workspace run lists it as
   `unread`.

@@ -17,6 +17,7 @@
          (only-in json read-json)
          "parser/ast.rkt"
          (only-in "structuremap.rkt" structuremap->fml)
+         (only-in "schema.rkt" ensure-types!)
          (only-in "transform.rkt" run-map uses-types resolve-structure-map registered-structure-maps group-param url-leaf)
          (only-in fhir/data-source current-data-source data-source? resources->data-source directory->data-source)
          (only-in fhir/serialize/from-json from-json)
@@ -52,7 +53,7 @@
 
 (define (resource-node src who)
   (cond [(fhir? src) src]
-        [else (dynamic-require 'fhir/r5/schemas #f)
+        [else (ensure-types!)
               (define r (from-json src #:lenient? #t))
               (if (ok? r) (ok-value r) (raise-argument-error who "a FHIR resource" src))]))
 

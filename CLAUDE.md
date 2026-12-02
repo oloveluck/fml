@@ -513,3 +513,26 @@ validation) 804 -> 644-726 ms. What a first transform still pays is the FHIR ver
 **The shared rule** (2026-11-29): base.rkt's reader form is `fhir/lang/kept`'s
 `define-reader-form`, and `tests/kept-module-test.rkt` builds and inspects its module with that
 module's `testing` helpers (the main repo's CLAUDE.md, "Third part"). No behaviour changed.
+
+
+**FHIR R4, R5 and R6, by the types in force** (2026-12-02; the owner: "Can I get FHIR r6 to work
+with mapping language cql and the agent workspace?"). The engine was already driven by the
+registered types; what named R5 were the places that LOAD types, and they were six copies.
+- `schema.rkt` has the one loader, `ensure-types! [version]`: with a version its types
+  (`types-module`: `fhir/r4/schemas`, `fhir/r5/schemas`, `fhir/r6/types`), with none R5's — and
+  only when the process has loaded no FHIR version. operations.rkt, support.rkt, lang/reader.rkt,
+  registry.rkt and check.rkt call it. Two of those (`check-map/examples`, registry.rkt's
+  `resource-node`) used to load R5 WHATEVER was there: a program that had loaded R4 and then
+  checked a map's examples had R5's types put over its own (`tests/versions-test.rkt` holds a
+  program's version through a check).
+- `raco fml <map> --transform <src> --fhir-version 4.0.1|5.0.0|6.0.0`, and `raco fml check …
+  --fhir-version` (cli.rkt `in-version`): the types, and the version's core package as the
+  definitions a result is validated against (`schema.rkt` `core-package`).
+- `check.rkt` `registered-fhir-version` knows the R6 ballot's types (their specification urls name
+  the build, not a release), so a `uses …|4.0.1` under R6 gets its warning.
+- workspace.rkt loads the workspace's own release (`workspace-types-module`, fhir/lang/workspace).
+`tests/versions-test.rkt` runs one map (it writes `medication.concept`) as a command under each
+version: valid under R5 and R6, refused under R4 at the rule that wrote it. No published map is
+written for R6: it is held by that test and by fhir-mcp's `tests/r6-workspace-test.rkt`. Every
+corpus floor unchanged; tests 484 -> 490.
+

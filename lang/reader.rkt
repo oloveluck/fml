@@ -11,7 +11,7 @@ fml/base
          (only-in racket/port port->string)
          (only-in fml/error fml-error-diagnostic)
          (only-in fhir/diagnostic raise-diagnostic diagnostic-severity)
-         (only-in fhir/model/registry type-registered?)
+         (only-in fml/schema ensure-types!)
          (only-in fml/check check-map)
          (only-in fml/located positions-of)
          (only-in fml/structuremap fml->structuremap))
@@ -36,7 +36,7 @@ fml/base
 ;; unknown group — an error at its rule, as `raco fml check` reports it; nothing it cannot decide.
 ;; The checker's types are the registered FHIR version's (R5 when none is yet).
 (define (check! m source)
-  (unless (type-registered? 'Patient) (dynamic-require 'fhir/r5/schemas #f))
+  (ensure-types!)
   (define errors (filter (lambda (d) (eq? (diagnostic-severity d) 'error)) (check-map m #:source source)))
   (when (pair? errors) (raise-diagnostic (car errors))))
 

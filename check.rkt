@@ -111,6 +111,8 @@
 (define (registered-fhir-version)
   (define spec (type-spec-of 'Patient))
   (cond [(and spec (regexp-match #px"/fhir/(R[0-9]+[A-Z]?)/" (fhir-spec-url spec))) => cadr]
+        ;; a ballot has no release url: the R6 ballot's types name the build
+        [(and spec (regexp-match? #rx"^https?://build[.]fhir[.]org/" (fhir-spec-url spec))) "R6"]
         [else #f]))
 ;; use-fhir-version : url -> "R4" | … | #f   the FHIR version a `uses` url names for a core
 ;; structure: a version after `|`, or between `/fhir/` and `/StructureDefinition/`
@@ -319,7 +321,7 @@
 
 ;; #:names: what each example is called in a finding (its file, `qr.json`), else `example i`
 (define (check-map/examples m examples #:profiles [profiles '()] #:source [source #f] #:names [names #f])
-  (dynamic-require 'fhir/r5/schemas #f)
+  (ensure-types!)
   (uses-types m)
   (append*
    (for/list ([ex (in-list examples)] [n (in-naturals 1)])

@@ -17,7 +17,8 @@
          (only-in fhir/model/introspect full-field-specs)
          (only-in fhir/model/schema field-spec? fs-name fs-kind fs-ftype ftype-type? ftype-type-name ftype-prim?
                   ftype-prim-code ftype-raw? type-schema-fields schema-field-choice-base)
-         (only-in fhir/model/registry type-registered? type-schema-of))
+         (only-in fhir/model/registry type-registered? type-schema-of)
+         (only-in fhir/spec-package spec-package-path))
 
 (provide (contract-out
           [struct prim ([code string?])]
@@ -30,8 +31,34 @@
           ;; path, or the first step the structure lacks
           [path-type (-> symbol? string? (values (or/c string? #f) any/c))]
           [ty->string (-> any/c string?)]
+          ;; ensure-types! : [version] -> void   a FHIR version's types for this process. With a
+          ;; version ("4.0.1", "5.0.0", "6.0.0…") those are loaded; with none, R5's — and only when
+          ;; the process has loaded no FHIR version yet: a program that brought its own (R4, R6)
+          ;; keeps it (types are registered by name, one version to a process)
+          [ensure-types! (->* () ((or/c string? #f)) void?)]
+          ;; types-module : version -> module-path   the module that registers a version's types
+          [types-module (-> string? symbol?)]
+          ;; core-package : version -> path | #f   the version's core package (its definitions:
+          ;; what a result is validated against), when it is installed
+          [core-package (-> string? (or/c path? #f))]
           ;; type-name->ty : a type name as written ("Quantity", "integer") -> Ty
           [type-name->ty (-> (or/c string? #f) any/c)]))
+
+;; 4.x is R4, 6.x the R6 ballot, anything else R5
+(define (types-module version)
+  (cond [(regexp-match? #rx"^4[.]" version) 'fhir/r4/schemas]
+        [(regexp-match? #rx"^6[.]" version) 'fhir/r6/types]
+        [else 'fhir/r5/schemas]))
+(define (core-package version)
+  (spec-package-path (case (types-module version)
+                       [(fhir/r4/schemas) "hl7.fhir.r4.core.tgz"] [(fhir/r6/types) "hl7.fhir.r6.core.tgz"]
+                       [else "hl7.fhir.r5.core.tgz"])
+                     #:optional? #t))
+(define (ensure-types! [version #f])
+  (cond [version (dynamic-require (types-module version) #f)]
+        [(type-registered? 'Patient) (void)]
+        [else (dynamic-require 'fhir/r5/schemas #f)])
+  (void))
 
 (struct prim (code) #:transparent)
 (struct element (key list? ty) #:transparent)

@@ -43,7 +43,7 @@
              [d (or (fml-error-diagnostic e) (diagnostic 'fml 'parse 'error (fml-error-string e) (loc (and path (path-string path)) #f #f #f #f)))])
         (raise (exn:fail:diagnostic (fml-error-string e) (current-continuation-marks) d)))))
 
-(define (load-tower! ws) (dynamic-require (if (workspace-r4? ws) 'fhir/r4/schemas 'fhir/r5/schemas) #f))
+(define (load-tower! ws) (dynamic-require (workspace-types-module ws) #f))
 
 (define (artifacts ws files)
   (load-tower! ws)

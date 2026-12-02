@@ -15,7 +15,7 @@
          fhir/operation
          (only-in fhir/result/result ok? ok-value err-error)
          (only-in fhir/serialize/from-json from-json)
-         (only-in fhir/model/registry type-registered?)
+         (only-in fml/schema ensure-types!)
          (only-in fhir/diagnostic exn:fail:diagnostic? exn:fail:diagnostic-diagnostic diagnostics->operation-outcome)
          (only-in "error.rkt" fml-error-string)
          (only-in fml/parser/parse parse-fml)
@@ -40,7 +40,7 @@
    (lambda (in _)
      ;; R5's types when the program has loaded no FHIR version (one that has, an R4 process,
      ;; keeps its own: loading R5 beside it cost its first transform a quarter of a second)
-     (unless (type-registered? 'Patient) (dynamic-require 'fhir/r5/schemas #f))
+     (ensure-types!)
      (define m
        (cond [(input in "srcMap") => fml-map]
              [(input in "sourceMap") => (lambda (sm) (if (and (hash? sm) (equal? (hash-ref sm 'resourceType #f) "StructureMap"))

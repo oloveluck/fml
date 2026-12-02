@@ -9,7 +9,7 @@
 (require racket/contract racket/string racket/list
          fhir/lang/support fhir/lang/declared
          (only-in fhir/result/result err? ok-value err-error)
-         (only-in fhir/model/registry type-registered?)
+         (only-in fml/schema ensure-types!)
          (only-in "parser/parse.rkt" parse-fml)
          (only-in "check.rkt" check-map)
          (only-in "error.rkt" fml-error-diagnostic fml-error-message))
@@ -28,7 +28,7 @@
      ;; the checker's types are the registered FHIR version's, R5 when none is yet (as the `#lang
      ;; fml` reader does): in the language server no version is loaded, and without one every type
      ;; is unknown — a map writing `tgt.gendr` had no finding in the editor
-     (unless (type-registered? 'Patient) (dynamic-require 'fhir/r5/schemas #f))
+     (ensure-types!)
      (check-map (ok-value r) #:source (path-string path))]))
 
 ;; the declarations: the map is its name with the url as its id, so `imports "url"` finds it

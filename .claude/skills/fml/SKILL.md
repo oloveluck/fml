@@ -22,7 +22,9 @@ example, what the checker reports, and the common problems (that guide is what f
    Exit 1 on an error, 0 with only warnings. `--format json` puts the findings on stdout as JSON
    (`line`, `column`, `message`, `severity`); `--format outcome` as an OperationOutcome.
 2. **Transform one source.** `raco fml map.map --transform source.json` prints the target JSON. The
-   engine reads R5; a source from another version is read leniently.
+   command reads and writes FHIR R5 unless `--fhir-version 4.0.1|5.0.0|6.0.0` says another (`check`
+   takes it too, and then validates results against that version); a source from another version
+   is read leniently.
 3. **Validate the results.** `raco fml check map.map --examples ex/ [--profile profile.json]`
    transforms each example (a file or a directory of them) and validates the result against the
    target structure and the profile (a StructureDefinition file, an FSH project directory, or a
@@ -88,7 +90,8 @@ module keeps the parsed map, so loading it parses nothing.
 `(compose-maps a b)` is `b` after `a`, refused unless `a`'s target is `b`'s source. Lower level:
 `fml/parser/parse` (`parse-fml`), `fml/structuremap` (`fml->structuremap`, `structuremap->fml`),
 `fml/check` (`check-map`, `check-map/examples`), `fml/transform` (`run-map` over a typed node; load
-`fhir/r5/schemas` first, and call `uses-types` before reading a logical-model source).
+one FHIR version's types first — `fhir/r4/schemas`, `fhir/r5/schemas` or `fhir/r6/types`; R5's are
+loaded when a program has loaded none — and call `uses-types` before reading a logical-model source).
 
 The entry group's source type is checked: an Observation given to a map whose group takes a
 QuestionnaireResponse is an error at the group (`the source is of type Observation, but group
