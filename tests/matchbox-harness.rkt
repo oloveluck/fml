@@ -11,7 +11,7 @@
 ;;;   runs      the top-level maps over the sources that fit them run without an error (no
 ;;;             expected output in the corpus: the check is that the engine takes them)
 
-(require racket/contract racket/file racket/list racket/string racket/path json
+(require racket/contract racket/file racket/port racket/list racket/string racket/path json
          (only-in fhir/r5/schemas)                       ; the tower the sources parse into
          (only-in fhir/data-source current-data-source resources->data-source)
          (only-in "../parser/parse.rkt" parse-fml specification-notes)
@@ -55,6 +55,14 @@
           [parse-corpus (-> path-string? tally?)]
           ;; run-tutorial : matchbox-dir -> tally   the tutorial steps' expected results
           [run-tutorial (-> path-string? tally?)]
+          ;; tutorial-material : matchbox-dir -> (listof Material)   the same cases as data, for
+          ;; another engine to be asked (fhir-examples' compare/python): a Material is
+          ;; (list name map-text logical-models source expectation), the expectation 'skip (the
+          ;; reference does not run the case), 'error (the run must fail) or the result's JSON
+          [tutorial-material (-> path-string? (listof (list/c string? string? (listof hash?) any/c any/c)))]
+          ;; judge-tutorial : expectation answer -> 'pass | 'skip | failure-message   an answer is
+          ;; (list 'error message) or the result's JSON, judged as `run-tutorial` judges this engine
+          [judge-tutorial (-> any/c any/c (or/c 'pass 'skip string?))]
           ;; run-smoke : matchbox-dir -> tally   the top-level maps run over their sources
           [run-smoke (-> path-string? tally?)]
           ;; roundtrip-corpus : dir -> tally   every .map: parse, emit the StructureMap, read it back,
@@ -292,13 +300,29 @@
                    (define-values (m extra) (load-map (tcase-map-file c) sds))
                    (parameterize ([current-data-source (resources->data-source (append extra sds))])
                      (run-loaded m (tcase-source-file c)))))
-               (define failed? (and (pair? actual) (eq? (car actual) 'error)))
-               (cond [(eq? (override-of (tcase-name c)) 'skip) 'skip]
-                     [(expected-error? expected)
-                      (if failed? 'pass (format "expected an error (~a), got ~v" (hash-ref (car (hash-ref expected 'issue)) 'diagnostics "") actual))]
-                     [failed? (cadr actual)]
-                     [(jsexpr=? actual expected) 'pass]
-                     [else (format "mismatch\n    expected ~v\n    actual   ~v" expected actual)]))))
+               (judge-tutorial (expectation-of c) actual))))
+
+;; expectation-of : TutorialCase -> 'skip | 'error | jsexpr   what the reference expects of a case
+(define (expectation-of c)
+  (cond [(eq? (override-of (tcase-name c)) 'skip) 'skip]
+        [(expected-error? (tcase-expected c)) 'error]
+        [else (tcase-expected c)]))
+
+(define (judge-tutorial expectation actual)
+  (define failed? (and (pair? actual) (eq? (car actual) 'error)))
+  (cond [(eq? expectation 'skip) 'skip]
+        [(eq? expectation 'error) (if failed? 'pass (format "expected an error, got ~v" actual))]
+        [failed? (cadr actual)]
+        [(jsexpr=? actual expectation) 'pass]
+        [else (format "mismatch\n    expected ~v\n    actual   ~v" expectation actual)]))
+
+(define (tutorial-material dir)
+  (for/list ([c (in-list (tutorial-cases dir))])
+    (list (tcase-name c)
+          (call-with-input-file (tcase-map-file c) port->string)
+          (logical-models-beside (tcase-map-file c))
+          (read-json-file (tcase-source-file c))
+          (expectation-of c))))
 
 (define (jsexpr=? a b)
   (cond [(and (hash? a) (hash? b))

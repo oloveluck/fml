@@ -581,3 +581,10 @@ heads are variables is asked of that table. The engine reads no external by name
 190-210 µs a run. Every corpus floor unchanged (6/6 + 15/15, 43/43, 17/17, 37/37 both ways, 29/37,
 58/58, 21/31, 55/58, 58/58 + 25/25); tests 493.
 
+**The tutorial as data, for any engine** (2026-12-06; fhir-examples' `compare/python`).
+`tests/matchbox-harness.rkt` exports `tutorial-material` (each case's name, map text, logical
+models, source and expectation: 'skip, 'error or the result) and `judge-tutorial` (an answer
+held to an expectation); `run-tutorial` is this engine asked and judged by it. Through the Python
+client the tutorial was 5 of 37: the workspace hub had pinned step 1's `TLeft`/`TRight` (the
+foundation's registry; fixed there — a logical model's type is never pinned). Natively 37 of 37
+before and after; fhircraft's mapper: 11 of 37. Every corpus floor unchanged; tests 493.
