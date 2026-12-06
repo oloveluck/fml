@@ -566,3 +566,18 @@ without its `.value` steps when it has any (the retry `fp-items` always made). R
 stripping commute, so the answers are the ones they were. A response of twelve items through four
 where-filtered rules: 475 -> 355 µs a run. Every corpus floor unchanged (6/6 + 15/15, 43/43, 17/17,
 37/37 both ways, 29/37, 58/58, 21/31, 55/58, 58/58 + 25/25); tests 493.
+
+**A run asks the schema once and gives an expression the variables it names** (2026-12-06;
+fhirpath's EXPERIMENTS.md, "Second pass"). Profiled, a map run was no longer FHIRPath's: two fifths
+was `full-field-specs` (the foundation's fhir/model/introspect), which rebuilt a type's field list
+for every element a rule wrote through `element-of` — it is remembered per type there now, for as
+long as the type registry is what it was. A tenth more was `fp-items` making the rule's whole scope
+into a table of externals at every evaluation: a Reading (transform.rkt `reading-of`) now also
+holds the `names` an expression can read — its path heads and the `%externals` it names
+(`extern-names`) — and only the scope's SOURCE variables of those names are given (`named`); which
+heads are variables is asked of that table. The engine reads no external by name but
+`terminologies`, which is set as before. A target's element path is split at its dots once
+(`path-steps`, by the string itself). The same response through the same four rules: 350-385 ->
+190-210 µs a run. Every corpus floor unchanged (6/6 + 15/15, 43/43, 17/17, 37/37 both ways, 29/37,
+58/58, 21/31, 55/58, 58/58 + 25/25); tests 493.
+

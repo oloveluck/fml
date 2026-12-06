@@ -560,7 +560,7 @@
       [(not (fml-target-element t)) context]
       [(and (fml-target-share t) (hash-ref (scope-shares sc) (share-key t) #f))]
       [else
-       (define elems (string-split (fml-target-element t) "."))
+       (define elems (path-steps (fml-target-element t)))
        (define s (for/fold ([s context]) ([e (in-list elems)] [i (in-naturals)])
                    (child-slot! s e (and (= i (sub1 (length elems))) forced-type))))
        (when (fml-target-share t) (hash-set! (scope-shares sc) (share-key t) s))
@@ -942,6 +942,14 @@
         [(real? v) (number->string v)]
         [else #f]))
 
+;; path-steps : string -> (listof string)   a target's element path at its dots, split once a
+;; path (by the string itself: a rule's target is written for every element its source matches)
+(define path-steps
+  (let ([seen (make-weak-hasheq)])
+    (lambda (path)
+      (or (hash-ref seen path #f)
+          (let ([steps (string-split path ".")]) (hash-set! seen path steps) steps)))))
+
 ;; ---- FHIRPath bridging -------------------------------------------------------
 ;; evaluate an FML FHIRPath AST (parsed once, at parse time) over a focus element, with the scope's
 ;; SOURCE vars as %externals. Two FML-dialect bridges, both pure AST rewrites:
@@ -949,35 +957,58 @@
 ;;   - element-model `.value` steps read a primitive's value -> retried stripped when empty
 ;;     (the engine unwraps primitives implicitly, so `.value` is a no-op step there).
 (define (fp-items ast focus sc)
-  (define vars (for/hash ([(k v) (in-hash (scope-vars sc))] #:unless (or (tslot? v) (equal? k source-key)))
-                 (values k (if (list? v) v (list v)))))        ; (a constant may hold several values)
+  (define vars (scope-vars sc))
+  (define rd (reading-of ast))
+  ;; the %externals: the scope's SOURCE variables the expression names (each a collection: a
+  ;; constant may hold several values), not its targets
+  (define named
+    (for/fold ([h (hash)]) ([n (in-list (reading-names rd))])
+      (define v (hash-ref vars n unbound))
+      (if (or (eq? v unbound) (tslot? v)) h (hash-set h n (if (list? v) v (list v))))))
   ;; an expression that asks a terminology question (FHIR's memberOf(), %terminologies) is given
   ;; the service over what is in context: the data source, the registry, the packages
-  (define externals (if (asks-terminology? ast) (hash-set vars "terminologies" (list (make-terminology/resolver (current-terminology-resolver)))) vars))
+  (define externals (if (asks-terminology? ast) (hash-set named "terminologies" (list (make-terminology/resolver (current-terminology-resolver)))) named))
   (define roots (if focus (list focus) '()))
   (define (try run) (with-handlers ([exn:fail? (lambda (_) '())]) (run roots externals)))
-  (define ready (readied ast vars))
+  (define ready (readied rd ast named))
   (define r (try (car ready)))
   (if (and (null? r) (cdr ready)) (try (cdr ready)) r))
+(define unbound (string->uninterned-symbol "unbound"))
 
-;; A Reading is (reading heads variants): what of evaluating an expression depends on the
+;; A Reading is (reading heads names variants): what of evaluating an expression depends on the
 ;; expression alone, kept per AST (an expression is evaluated for every element its rule meets)
 ;;   heads    : (listof string)   the names its paths start with; one that is a rule variable in
 ;;                                scope is that variable (an %external), the others are elements
+;;   names    : (listof string)   the heads and the %externals it names: the variables it can
+;;                                read. Only those are given to it (the whole scope was made into
+;;                                a table of externals at every evaluation: a tenth of a map run)
 ;;   variants : (hash (listof string) -> Ready)   by WHICH heads are variables
 ;; A Ready is (cons Run Run|#f): the expression, with those heads rewritten, made ready to run
 ;; (fhirpath's `fhirpath-procedure`: checked and compiled once), and the same without its `.value`
 ;; steps — #f when it has none.
 ;; (Rewriting at every evaluation made a new AST each time, which FHIRPath's static check and its
 ;; compiler, both remembered by the AST's identity, then met as an expression never seen.)
-(struct reading (heads [variants #:mutable]))
+(struct reading (heads names [variants #:mutable]))
 (define readings (make-ephemeron-hasheq))   ; (a Ready may refer to its own AST)
 
-;; readied : ast (hash string -> any) -> Ready   the expression ready to run under these variables
-(define (readied ast vars)
-  (define rd (or (hash-ref readings ast #f)
-                 (let ([rd (reading (remove-duplicates (free-names ast)) (hash))]) (hash-set! readings ast rd) rd)))
-  (define bound (for/list ([n (in-list (reading-heads rd))] #:when (hash-ref vars n #f)) n))
+;; reading-of : ast -> Reading
+(define (reading-of ast)
+  (or (hash-ref readings ast #f)
+      (let* ([heads (remove-duplicates (free-names ast))]
+             [rd (reading heads (remove-duplicates (append heads (extern-names ast))) (hash))])
+        (hash-set! readings ast rd)
+        rd)))
+
+;; extern-names : ast -> (listof string)   the %externals an expression names
+(define (extern-names ast)
+  (match ast
+    [(fp-extern name) (list name)]
+    [_ (append-map extern-names (fp-parts ast))]))
+
+;; readied : Reading ast (hash string -> list) -> Ready   the expression ready to run under these
+;; variables (the source variables it names)
+(define (readied rd ast named)
+  (define bound (for/list ([n (in-list (reading-heads rd))] #:when (hash-has-key? named n)) n))
   (or (hash-ref (reading-variants rd) bound #f)
       (let* ([rewritten (rewrite-vars ast (for/hash ([n (in-list bound)]) (values n #t)))]
              [stripped (strip-value-steps rewritten)]
