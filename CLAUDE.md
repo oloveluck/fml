@@ -553,3 +553,16 @@ no gender). `uses-types` loads a release's types before a `uses` of FHIR's own s
 (`core-structure?`), and `ensure-types!` with no version asks `release-in-force`.
 `tests/kept-module-test.rkt` runs the built map in a process of its own (in the test's process the
 build has loaded the types, which is what hid it).
+
+**An expression is made ready once, per which of its names are variables** (2026-12-06; fhirpath's
+EXPERIMENTS.md, "What the consumers gained"). `fp-items` rewrote the expression at every
+evaluation (`rewrite-vars`: a rule variable named bare becomes an `%external`), which made a NEW
+AST each time; fhirpath's static check and its compiler are remembered by the AST's identity, so
+every evaluation was checked and compiled as an expression never seen — with fhirpath's compiled
+evaluator a map run got slower (475 -> 525 µs). `readied` (transform.rkt) keeps a Reading per AST
+(an ephemeron table): the names its paths start with (`free-names`), and per WHICH of them are
+variables in scope the rewritten expression as a `fhirpath-procedure` (lenient), with the same
+without its `.value` steps when it has any (the retry `fp-items` always made). Rewriting and
+stripping commute, so the answers are the ones they were. A response of twelve items through four
+where-filtered rules: 475 -> 355 µs a run. Every corpus floor unchanged (6/6 + 15/15, 43/43, 17/17,
+37/37 both ways, 29/37, 58/58, 21/31, 55/58, 58/58 + 25/25); tests 493.

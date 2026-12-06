@@ -42,7 +42,7 @@
          (only-in fhir/data-source current-data-source data-source-all)
          (only-in "structuremap.rkt" structuremap->fml)
          (only-in fhirpath/parser/ast fp-invoke fp-call fp-binop fp-unop fp-index fp-typeop fp-extern fp-desc fp-new)
-         (only-in fhirpath/eval eval-fhirpath)
+         (only-in fhirpath/eval fhirpath-procedure)
          (only-in fhirpath/functions function-known?)
          (only-in fhirpath/print fhirpath->string)
          (only-in fhirpath/value item->system fp-long? fp-long-v)
@@ -954,14 +954,37 @@
   ;; an expression that asks a terminology question (FHIR's memberOf(), %terminologies) is given
   ;; the service over what is in context: the data source, the registry, the packages
   (define externals (if (asks-terminology? ast) (hash-set vars "terminologies" (list (make-terminology/resolver (current-terminology-resolver)))) vars))
-  (define (try a)
-    (with-handlers ([exn:fail? (lambda (_) '())])
-      (eval-fhirpath (rewrite-vars a vars) (if focus (list focus) '()) #:externals externals #:strict? #f)))
-  (define r (try ast))
-  (if (null? r)
-      (let ([stripped (strip-value-steps ast)])
-        (if (equal? stripped ast) r (try stripped)))
-      r))
+  (define roots (if focus (list focus) '()))
+  (define (try run) (with-handlers ([exn:fail? (lambda (_) '())]) (run roots externals)))
+  (define ready (readied ast vars))
+  (define r (try (car ready)))
+  (if (and (null? r) (cdr ready)) (try (cdr ready)) r))
+
+;; A Reading is (reading heads variants): what of evaluating an expression depends on the
+;; expression alone, kept per AST (an expression is evaluated for every element its rule meets)
+;;   heads    : (listof string)   the names its paths start with; one that is a rule variable in
+;;                                scope is that variable (an %external), the others are elements
+;;   variants : (hash (listof string) -> Ready)   by WHICH heads are variables
+;; A Ready is (cons Run Run|#f): the expression, with those heads rewritten, made ready to run
+;; (fhirpath's `fhirpath-procedure`: checked and compiled once), and the same without its `.value`
+;; steps — #f when it has none.
+;; (Rewriting at every evaluation made a new AST each time, which FHIRPath's static check and its
+;; compiler, both remembered by the AST's identity, then met as an expression never seen.)
+(struct reading (heads [variants #:mutable]))
+(define readings (make-ephemeron-hasheq))   ; (a Ready may refer to its own AST)
+
+;; readied : ast (hash string -> any) -> Ready   the expression ready to run under these variables
+(define (readied ast vars)
+  (define rd (or (hash-ref readings ast #f)
+                 (let ([rd (reading (remove-duplicates (free-names ast)) (hash))]) (hash-set! readings ast rd) rd)))
+  (define bound (for/list ([n (in-list (reading-heads rd))] #:when (hash-ref vars n #f)) n))
+  (or (hash-ref (reading-variants rd) bound #f)
+      (let* ([rewritten (rewrite-vars ast (for/hash ([n (in-list bound)]) (values n #t)))]
+             [stripped (strip-value-steps rewritten)]
+             [ready (cons (fhirpath-procedure rewritten 'lenient)
+                          (and (not (equal? stripped rewritten)) (fhirpath-procedure stripped 'lenient)))])
+        (set-reading-variants! rd (hash-set (reading-variants rd) bound ready))   ; (one immutable table, replaced whole)
+        ready)))
 
 ;; asks-terminology? : ast -> boolean   does the expression call memberOf() or name
 ;; %terminologies? Remembered per AST (an expression is evaluated for every element it meets).
