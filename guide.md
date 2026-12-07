@@ -261,7 +261,14 @@ instance of a logical model names its type in `resourceType` (`{"resourceType": 
   id; give it one, or refer to a resource the map creates.
 - `imports "…": no StructureMap with that url was found` (a warning): the check cannot see that
   map's groups, so a call to a group this map lacks is not checked; it fails at run time, at its rule.
-- `as` inside embedded FHIRPath: it is read as the target alias. Use `.as(Type)` there.
+- `as` after a value or a condition written without parentheses names the variable
+  (`= create('X') as x`, `where a.b as v`); inside parentheses, and in `let`, `default (…)`,
+  `where (…)`, `check (…)`, `log (…)`, it is FHIRPath's type cast: `where ((v as Quantity).value > 5)`.
+- `unexpected identifier `mg``: a number's unit without quotes is a calendar word only (`5 days`);
+  write any other unit as a string, `5 'mg'`. After a value, a bare word is the rule's name:
+  `-> tgt.a = 5 kg;` is the number 5 in a rule named `kg`.
+- `` `/// title = 'x'` stands after the map's head and is read as a comment `` (a warning):
+  metadata lines go before the map's `uses`, `imports` and groups; elsewhere `///` is a comment.
 - `the source is of type Observation, but group BpIntake takes src : QuestionnaireResponse`: the
   map's entry group declares its source's type, and the resource given is another (a type derived
   from the declared one is accepted: a group taking `Resource` takes any resource).

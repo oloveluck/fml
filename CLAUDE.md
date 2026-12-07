@@ -668,3 +668,110 @@ all: brag read every map (290 ms for the 58 corpus maps, 5 ms a map) and made ev
   token for each); `brag-lib` stays a dependency (the token struct, and grammar.rkt for the tests).
 Every corpus floor unchanged (6/6 + 15/15, 43/43, 17/17, 37/37 both ways, 29/37, 58/58, 21/31,
 55/58, 58/58 + 25/25); tests 493 -> 541; `raco test .` 46 -> 93 s (the new test is 61 of them).
+
+**HL7's grammar given to ANTLR; the tokenizer written by hand** (2026-12-07). The brag port was
+equal to the official grammar only by reading; now ANTLR itself is asked. And lexing, five sixths
+of a parse, is done by hand.
+- **The grammar ANTLR is given** (`tests/antlr-grammar.rkt`, made at test time; neither vendored
+  file is edited). mapping.g4 (FHIR R5's, `parser/mapping.g4`) is no grammar ANTLR 4.13.2 reads as
+  it stands, and it stubs FHIRPath. `mapping-edits`, each a text replaced a stated number of times
+  (the test fails when a vendored file changes): the rule `const` is given its missing `;`; `const`,
+  `extends` and `rule` (words of the Java ANTLR writes) are named `constant`, `extendsClause`,
+  `mapRule`; the parser rule `id`, written with a lexer's character sets, is an IDENTIFIER with no
+  underscore (a predicate); DELIMITEDIDENTIFIER is given its missing colon; the stub `fhirPath :
+  literal` is `fhirPath : expression`. Then FHIRPath N1's parser rules (`tests/vendor/fhirpath-n1/
+  fhirpath.g4`, fetched from hl7.org/fhirpath/N1, SOURCE.txt; N1 is what R5's mapping language
+  cites and what this package inlines) are put before mapping.g4's lexical rules, with
+  `fhirpath-edits`: four rules renamed where mapping.g4 has a rule of that name (`fpLiteral`,
+  `fpInvocation`, `fpParamList`, `fpIdentifier`), `'true' | 'false'` as mapping.g4's BOOL token, a
+  number as its INTEGER or NUMBER. FHIRPath's own lexical rules are left out: mapping.g4 carries a
+  copy, and `lexical-differences` names how it differs (BOOL, INTEGER, NUMBER, ESC).
+- **`tests/antlr-test.rkt`** (run where FML_ANTLR names antlr-4.13.2-complete.jar and java and
+  javac are there; the docs workflow fetches the jar pinned by SHA-256; `tests/antlr/Check.java`
+  only runs the generated lexer and parser and prints tokens, the first refused token and the
+  tree). The language read here is MORE than the g4's, on purpose (the specification's text is read
+  too), so the law is: (1) every text ANTLR reads is read here; (2) read by both, nested the same —
+  which source, target, condition and dependent belongs to which rule, and every operator of an
+  expression with the same operands (`ours-shape`, `official-shape`); (3) a text read here and
+  refused by ANTLR is refused at a token that stands, in this parser's reading, in one of 18 named
+  forms read beyond the g4 (`classes`, each with the sentence of this file or of
+  `specification-notes` that names it; a text under no class fails the test), with an example of
+  each; (4) of texts both refuse, this parser never refuses before ANTLR; (5) where the tokenizer
+  makes only tokens HL7's lexer has, ANTLR's lexer cuts the text the same way (`as-official`).
+  Over 44,781 texts (`tests/grammar-corpus.rkt`: the corpus maps; the corpus and inter-version
+  maps RESPELLED as the g4 spells the header and the quotes; the guide's; the printed; generated
+  maps; 1,500 maps DERIVED from HL7's two grammars' own rules; each with one token changed; every
+  short token sequence after a beginning the g4 has; type tests; character soups): 3,349 read by
+  both (16 of them nested otherwise by decision: `share x` and a name, the rule shared with here,
+  the rule's own name there); 0 read by ANTLR and refused here; 1,760 read here and refused by
+  ANTLR, every one classed — no `map` line 602, double-quoted 762, a keyword as a name 171, a
+  condition without parentheses 129, `conceptmap` 32, no group 32, a name with an underscore
+  where the g4 has `id` 8, an expression as a transform or argument 10, one parameter 5, the
+  declarations in another order 3, and one each of a markdown metadata value, a rule name in
+  single quotes, `share` and a name, `where` before the alias, the short form, `<<type +>>`; of
+  texts both refuse, 16,727 at the same token, 22,945 further on here (counted by the kind of
+  token ANTLR stops at, not classed one by one), 0 earlier. Tokens: of the 38,935 texts that hold
+  only tokens HL7's lexer has, ANTLR cuts all the same; text that is no token is met at the same
+  place in 2,191. About a minute.
+- **Departures from the official grammars, fixed** (each in descent.rkt and grammar.rkt together;
+  `tests/descent-test.rkt` at 0 disagreements). Texts READ DIFFERENTLY: `-> tgt.a = 5 kg;` is
+  the number 5 in a rule named `kg` (it was the quantity `5 'kg'`): fhirpath.g4's unit is a
+  calendar word or a string, so the calendar words are a token kind of their own, CALENDAR (names
+  everywhere else), and a unit is CALENDAR | STRING. Texts now REFUSED: a bare non-calendar unit
+  inside an expression, `where (a > 5 mg)` (`unexpected identifier `mg``; write `5 'mg'`). Texts
+  now READ: `as` is FHIRPath's type cast in a CLOSED expression — in brackets, and where mapping.g4
+  has `fhirPath` (`let`, `default (…)`, `where (…)`, `check (…)`, `log (…)`) — while at the top of
+  an OPEN one (a transform, a condition without parentheses) it still names the variable
+  (grammar.rkt's `open-expr` rules; it was never an operator); what follows a type test and binds
+  tighter applies to the test, as fhirpath.g4's one left-recursive rule reads it (`a is T * 2` is
+  `(a is T) * 2`, `a is T.f()` is `(a is T).f()`, `a is T[0]`; `type-postfix`, `type-product`,
+  `type-sum`, nested as fhirpath.g4 nests them by `nested-type-expr`); a sign before a signed
+  expression (`- - a`); `conceptmap`, `prefix`, `unmapped` and `for` as a rule's name (keywords
+  here alone). Over the 397 published maps (corpus, inter-version, guide, fhir-examples' two),
+  every AST and every note is what it was (`raco fml --tck` the same, but a uuid).
+- **The tokenizer** (`parser/lexer.rkt`: `tokenize : string -> (listof Token)`, `tokenize/comments`)
+  scans the string, a `substring` a token, and counts places as a port that counts lines does
+  (`\r\n` one position and one line end, a tab to the next multiple of 8). A Token is a struct of
+  this package's own (`parser/token.rkt`: type, val, offset, line, column, span); no process that
+  reads a map declares brag/support or the lexer generator (`tests/kept-module-test.rkt` 6: a map
+  read, one refused, one with text that is no token). The br-parser-tools lexer is
+  `parser/lexer-rules.rkt`, the published token rules, loaded by tests alone; `tests/lexer-test.rkt`
+  holds the two equal — the same tokens (type, value, line, column, position, span) or the same lex
+  error at the same place — over 1,641,803 texts: the corpus maps as their files are and with
+  `\n`, `\r\n`, `\r` line ends and tabs, the guide's, the printed, the inter-version maps and the
+  same with `\r\n` (1,016 texts, 284,484 tokens), 3,058 generated, derived and changed maps, 20,000
+  character soups, every string of up to four of 32 kinds of character (1,082,401) and of up to
+  five of 11 (177,156), every short sequence of the pieces of a date, a `///` line and an
+  external constant (358,172). 0 differ; 47 s.
+- **Where ANTLR's lexer cut otherwise, the rules follow it** (texts read differently): `/* a **/
+  x /* */` — a comment ends at its first `*/` (the old rule ran to the LAST `*/` it could reach and
+  swallowed the rules between: a real defect); a `///` line after the map's head (anything after
+  the first other token, or the four of `map url = name`) is a comment, as every `//` line is to
+  HL7's lexer — it was a METADATA token there, a parse error; one that reads as metadata is a
+  warning of `specification-notes` (`parse.rkt` `comment-notes`); letters and digits are ASCII's
+  (`s.é` is refused now, `unrecognized text `é``; Unicode letters were names); white space is space,
+  tab, `\r`, `\n` (a form feed is refused now); a `//` comment ends at `\r` too; `% name` with
+  spaces or comments after the `%` is an external constant (the g4: two tokens), and so is
+  ``%`e x` ``; a 'text' no quote closes ends at its last `\'` (`'C:\'` at the end of a map; it was a
+  lex error); `'\uD83D\uDE00'` is one character (half a pair alone is U+FFFD; both were a lex error). What stays cut
+  otherwise, named in lexer-rules.rkt's header: a `%constant` is one token, `type+` is `type` and
+  `+` (so `(type+1)` is an addition), `` \` `` escapes in a backticked name, "double-quoted" and
+  `///` metadata are the text's tokens, and the keyword lists differ (CALENDAR here; `conceptmap`,
+  `prefix`, `unmapped`, `for`, `type` here alone).
+- **Measured** (one machine, the two alternated, the least of seven runs in a process, three
+  alternations; a parse with a new text each time, past `parse-fml`'s cache): tokenizing the 58
+  corpus maps 14.2-14.9 -> 0.77-0.83 ms; text to AST 18.6 -> 4.9 ms; the 332 inter-version maps
+  tokenized 253 -> 12.8 ms, parsed 358 -> 95 ms; `raco fml --parse-corpus` over them (the slowest
+  parsing command), least of six runs, 2.32 -> 1.47 s; `raco fml --tck` 1.05 -> 1.01 s (noise).
+  The parse is now lowering and the tree; the tokenizer is a fifth of it.
+- **Slips planted and taken out**: in the tokenizer (`5.` read as one number) — lexer-test fails
+  all 5 of its cases (1 corpus text, 542 generated, and an exception in the rest); in the parser
+  (`type-sum` reading a unary operand) — descent-test fails 2 cases (6 generated maps, 616 after a
+  type test) and antlr-test 2 (45 texts ANTLR reads refused, 25 refused before ANTLR).
+- Suite 541 -> 578 tests (with FML_INTERVERSION; the ANTLR test adds 10 where FML_ANTLR is set);
+  `raco test .` 1 min 26 s -> 2 min 52 s. Every floor where it was (6/6 + 15/15, 43/43, 17/17,
+  37/37 both ways, 29/37, 58/58, 21/31, 55/58, 58/58 + 25/25).
+- Left: the texts both refuse where this parser goes on further are counted by the kind of the
+  token ANTLR stops at (DELIM, a keyword as a name, an operator in an open expression …), not
+  each tied to a class; the brag grammar stays a `#lang brag` module, so brag-lib stays a
+  dependency (tests only).

@@ -847,7 +847,13 @@ elements FHIR R5 dropped, one misspells a name.}
 @item{The 332 maps HL7 wrote to convert between FHIR R3 and R4 are all read and written back.}
 @item{The parser that reads a map is written by hand. The grammar is also kept as a port of HL7's
 published grammar file, and a test asks both about every one of those maps and about tens of
-thousands of short texts, right and wrong: they read the same thing, or refuse at the same word.}]
+thousands of short texts, right and wrong: they read the same thing, or refuse at the same word.
+The tokenizer is written by hand too, and is held the same way to the published token rules, over
+every string of up to four characters among others: the same words at the same places.}
+@item{HL7's own grammar file is given to ANTLR, the tool it is written for, and ANTLR's parser is
+asked about forty thousand texts beside this one: every map it reads is read here and grouped the
+same way. Where this package reads more, because the specification's text writes things the
+grammar file does not, each such text is told by the form it uses.}]
 
 The repository's @tt{TESTING.md} has the full table and names every difference. To run the tests
 yourself, install the family from source as the

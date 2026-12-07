@@ -19,23 +19,17 @@
 ;;;      expression …). N is 2, or FML_DESCENT_DEPTH (3: 913,007 sequences, twenty minutes);
 ;;;   8. every map that ends a few tokens after a number or after `share` (below).
 ;;;
-;;; Two forms the grammar reads two ways: a number and the name or 'string' after it (a quantity
-;;; with its unit, or the number and the rule's name), and `share` and the name after it (the
+;;; Two forms the grammar reads two ways: a number and the calendar word or 'string' after it (a
+;;; quantity with its unit, or the number and the rule's name), and `share` and the name after it (the
 ;;; rule shared with, or the rule's own name). The parser takes the unit and the shared rule
 ;;; (descent.rkt's header); section 8 puts every short sequence after a number and after `share`,
 ;;; and brag's parser answers the same reading for each.
 
-(require rackunit racket/file racket/list racket/string racket/runtime-path
-         (only-in brag/support token token-struct-type token-struct-val)
+(require rackunit racket/list racket/string
+         "../parser/token.rkt"
          (only-in "../parser/descent.rkt" descend refused? refused-at)
          (submod "../parser/parse.rkt" grammar-tree)
-         (only-in "../parser/parse.rkt" parse-fml)
-         (only-in "../print.rkt" fml->text)
-         (only-in fhir/result/result ok? ok-value)
-         (only-in fhirpath/parser/ast date-lit datetime-lit time-lit))
-
-(define-runtime-path vendor "vendor")
-(define-runtime-path guide-file "../guide.md")
+         "grammar-corpus.rkt")
 
 ;; ---- the law ---------------------------------------------------------------------------------------
 ;; An Outcome is 'read (both read the tokens: one tree, the same places), 'refused (both refuse
@@ -84,46 +78,7 @@
   (values (count (lambda (o) (eq? o 'read)) outcomes)
           (count (lambda (o) (eq? o 'refused)) outcomes)))
 
-;; ---- tokens ----------------------------------------------------------------------------------------
-;; text-tokens : string -> (listof Token) | #f   a text's tokens; #f when some of it is no token
-(define (text-tokens text)
-  (with-handlers ([exn:fail? (lambda (e) #f)])
-    (tokens-of (regexp-replace* #rx"\r\n" text "\n"))))
-
-;; A Kind is (cons type value): one token of a kind the lexer makes.
-(define keywords
-  '("map" "uses" "alias" "imports" "let" "group" "extends" "where" "check" "log" "then"
-    "conceptmap" "prefix" "unmapped" "for" "share" "single" "types" "type" "source" "queried"
-    "target" "produced" "default" "first" "not_first" "last" "not_last" "only_one"
-    "implies" "and" "or" "xor" "in" "contains" "is" "as" "div" "mod" "$this" "$index" "$total"))
-(define marks
-  '("->" "<<" ">>" ".." "<=" ">=" "!=" "!~" "." "[" "]" "(" ")" "," ";" ":" "{" "}" "|" "&" "+" "-"
-    "*" "/" "=" "<" ">" "~"))
-(define kinds
-  (append (list (cons 'METADATA " title = 'x'") (cons 'STRING "s") (cons 'DELIM "d") (cons 'BDELIM "b")
-                (cons 'NUMBER "5") (cons 'BOOL #t) (cons 'DATE (date-lit "2020-01-01"))
-                (cons 'DATETIME (datetime-lit "2020-01-01T10:00:00Z")) (cons 'TIME (time-lit "10:00"))
-                (cons 'EXTERNAL "x") (cons 'IDENTIFIER 'x))
-          (for/list ([word (in-list (append keywords marks))]) (cons (string->symbol word) word))))
-;; kind : type -> Kind
-(define (kind type) (or (assq type kinds) (error 'kind "no token of kind ~a" type)))
-(define (kinds-of . types) (map kind types))
-;; kind-tokens : (listof Kind) -> (listof Token)   the tokens, ten characters apart on one line
-(define (kind-tokens ks)
-  (for/list ([k (in-list ks)] [n (in-naturals)])
-    (token (car k) (cdr k) #:position (+ 1 (* 10 n)) #:line 1 #:column (* 10 n) #:span 3)))
-;; as-kinds : (listof Token) -> (listof Kind)   a text's tokens as kinds, to place them anew
-(define (as-kinds toks) (for/list ([t (in-list toks)]) (cons (token-struct-type t) (token-struct-val t))))
-;; shown : (listof Kind) -> string
-(define (shown ks) (string-join (for/list ([k (in-list ks)]) (format "~a" (cdr k))) " "))
-
-;; ---- 1 to 4: the corpora ---------------------------------------------------------------------------
-(define (map-files dir)
-  (sort (for/list ([f (in-directory dir)] #:when (regexp-match? #rx"[.]map$" (path->string f))) f)
-        string<? #:key path->string))
-(define corpus (map-files vendor))
-(define corpus-tokens (for/list ([f (in-list corpus)]) (text-tokens (file->string f))))
-
+;; ---- 1 to 4: the corpora (tests/grammar-corpus.rkt has them) ---------------------------------------
 (test-case "1. the corpus maps: the same tree, the same places"
   (check-equal? (length corpus) 58)
   (define outcomes (for/list ([f (in-list corpus)] [toks (in-list corpus-tokens)]) (agree toks (path->string f))))
@@ -133,163 +88,30 @@
   (check-equal? read 58))
 
 (test-case "2. the guide's maps"
-  (define blocks (map cadr (regexp-match* #px"```fml\n(.*?)```" (file->string guide-file) #:match-select values)))
+  (define blocks guide-texts)
   (check-true (>= (length blocks) 2))
   (define-values (read refused) (tally (for/list ([b (in-list blocks)]) (agree (text-tokens b) b))))
   (check-equal? read (length blocks)))
 
 (test-case "3. the corpus maps as the printer writes them"
-  (define printed
-    (for*/list ([f (in-list corpus)]
-                [r (in-value (parse-fml (file->string f)))]
-                #:when (ok? r))
-      (fml->text (ok-value r))))
+  (define printed (printed-texts))
   (check-equal? (length printed) 58)
   (define-values (read refused) (tally (for/list ([text (in-list printed)]) (agree (text-tokens text) text))))
   (check-equal? read 58))
 
 (test-case "4. the inter-version maps, where they are"
-  (define dir (getenv "FML_INTERVERSION"))
+  (define maps (interversion-texts))
   (cond
-    [(and dir (directory-exists? dir))
+    [(pair? maps)
      (define outcomes
-       (for*/list ([f (in-list (map-files dir))]
-                   [toks (in-value (text-tokens (file->string f)))]
+       (for*/list ([m (in-list maps)]
+                   [toks (in-value (text-tokens (cdr m)))]
                    #:when toks)
-         (agree toks (path->string f))))
+         (agree toks (car m))))
      (define-values (read refused) (tally outcomes))
-     (printf "  inter-version maps (~a): ~a read by both to one tree, ~a refused by both at one token\n" dir read refused)
+     (printf "  inter-version maps (~a): ~a read by both to one tree, ~a refused by both at one token\n" (getenv "FML_INTERVERSION") read refused)
      (check-true (> read 300))]
     [else (printf "  inter-version maps: not here (FML_INTERVERSION names their directory)\n")]))
-
-;; ---- 5: generated maps ------------------------------------------------------------------------------
-(define plain-names '("a" "b" "src" "tgt" "item" "v" "x" "Patient"))
-(define keyword-names
-  '("as" "is" "in" "contains" "where" "check" "log" "first" "last" "single" "share" "default" "div"
-    "mod" "source" "target" "map" "uses" "alias" "let" "group" "extends" "conceptmap" "prefix"
-    "types" "type" "queried" "produced" "unmapped" "for" "not_first" "not_last" "only_one"))
-
-;; generated-map : pseudo-random-generator -> string   a map over every form of the grammar
-(define (generated-map r)
-  (define (pick . xs) (list-ref xs (random (length xs) r)))
-  (define (one-in n) (zero? (random n r)))
-  (define (some n make) (for/list ([k (in-range (add1 (random n r)))]) (make)))
-  (define (words . parts) (string-join (filter (lambda (p) (and p (not (equal? p "")))) parts) " "))
-  (define (maybe n make) (and (one-in n) (make)))
-  (define (plain) (list-ref plain-names (random (length plain-names) r)))
-  (define (name)
-    (case (random 10 r)
-      [(0 1) (list-ref keyword-names (random (length keyword-names) r))]
-      [(2) "`a-b`"]
-      [else (plain)]))
-  (define (context) (string-join (some 3 name) "."))
-  (define (number) (words (pick "5" "1.5" "0") (maybe 3 (lambda () (cond [(one-in 4) "'kg'"] [(one-in 6) (name)] [else (pick "days" "kg" (plain))])))))
-  (define (arguments d) (string-append "(" (string-join (for/list ([k (in-range (random 3 r))]) (expr d)) ", ") ")"))
-  (define (atom d)
-    (case (random 16 r)
-      [(0 1 2) (number)]
-      [(3) (pick "'text'" "\"quoted\"" "true" "false" "{ }")]
-      [(4) (pick "@2020-01-01" "@T10:00" "@2020-01-01T10:00:00Z" "$this" "$index" "%ext")]
-      [(5 6) (string-append (name) (arguments (max 0 (sub1 d))))]
-      [(7) (if (> d 0) (string-append "(" (expr (sub1 d)) ")") (name))]
-      [else (name)]))
-  (define (postfix d)
-    (define tails
-      (for/list ([k (in-range (random 3 r))])
-        (case (random 5 r)
-          [(0) (string-append "." (name) (arguments (max 0 (sub1 d))))]
-          [(1) (string-append "[" (expr (max 0 (sub1 d))) "]")]
-          [(2) ".$this"]
-          [else (string-append "." (name))])))
-    (apply string-append (atom d) tails))
-  (define (expr d)
-    (cond
-      [(or (zero? d) (one-in 3)) (words (maybe 6 (lambda () (pick "-" "+"))) (postfix d))]
-      [(one-in 8) (words (expr (sub1 d)) "is" (string-join (some 2 name) "."))]
-      [else (words (expr (sub1 d))
-                   (pick "implies" "or" "xor" "and" "in" "contains" "=" "!=" "~" "!~" "<=" ">=" "<" ">" "|"
-                         "+" "-" "&" "*" "/" "div" "mod")
-                   (expr (sub1 d)))]))
-  (define (condition) (if (one-in 2) (string-append "(" (expr 2) ")") (expr 1)))
-  (define (source)
-    (words (context)
-           (maybe 5 (lambda () (words ":" (name))))
-           (maybe 6 (lambda () (pick "0..1" "1..*" "0 .. 3")))
-           (maybe 6 (lambda () (words "default" (string-append "(" (expr 1) ")"))))
-           (maybe 5 (lambda () (pick "first" "not_first" "last" "not_last" "only_one")))
-           (maybe 2 (lambda () (words "as" (name))))
-           (maybe 2 (lambda () (words "where" (condition))))
-           (maybe 6 (lambda () (words "as" (name))))
-           (maybe 5 (lambda () (words "check" (condition))))
-           (maybe 6 (lambda () (words "log" (string-append "(" (expr 1) ")"))))))
-  (define (target)
-    (if (one-in 5)
-        (words (string-append (name) (arguments 1)) (maybe 2 (lambda () (words "as" (name)))))
-        (words (context)
-               (maybe 2 (lambda () (words "=" (if (one-in 3) (string-append "(" (expr 2) ")") (expr 1)))))
-               (maybe 3 (lambda () (words "as" (name))))
-               (maybe 4 (lambda () (pick "first" "last" "single" "share" (words "share" (plain))))))))
-  (define (rule depth)
-    (if (one-in 10)
-        (words (context) "->" (context) ":" (string-join (some 2 name) ", ") ";")
-        (words (string-join (some 2 source) ", ")
-               (maybe 2 (lambda () (words "->" (string-join (some 2 target) ", "))))
-               (and (> depth 0)
-                    (maybe 3 (lambda ()
-                               (if (one-in 2)
-                                   (words "then" (block (sub1 depth)))
-                                   (words "then" (string-join (some 2 (lambda () (string-append (name) (arguments 1)))) ", ")
-                                          (maybe 3 (lambda () (block (sub1 depth)))))))))
-               (maybe 3 (lambda () (pick "\"named\"" "'named'" (plain) "type")))
-               ";")))
-  (define (block depth) (words "{" (string-join (for/list ([k (in-range (random 3 r))]) (rule depth)) " ") "}"))
-  (define (group)
-    (words "group" (name)
-           (string-append "(" (string-join (some 3 (lambda () (words (pick "source" "target") (name) (maybe 2 (lambda () (words ":" (name))))))) ", ") ")")
-           (maybe 5 (lambda () (words "extends" (name))))
-           (maybe 5 (lambda () (pick "<<types>>" "<<type+>>")))
-           (block 2)))
-  (define (concept-map)
-    (define (code) (pick (name) "\"c\"" "'c'"))
-    (words "conceptmap" (pick "\"cm\"" "'cm'") "{"
-           (string-join
-            (for/list ([k (in-range (random 4 r))])
-              (case (random 4 r)
-                [(0) (words "prefix" (name) "=" (pick "\"http://s\"" "'http://s'"))]
-                [(1) (words "unmapped for" (name) "=" (name))]
-                [else (words (name) ":" (code) (pick "==" "=" "!=" "<=" ">=" "-" "~" "<" ">") (name) ":" (code))]))
-            " ")
-           "}"))
-  (define (metadata) (pick "/// url = 'http://x'\n" "/// name = \"m\"\n" "/// just words\n"))
-  (string-append
-   (apply string-append (for/list ([k (in-range (random 3 r))]) (metadata)))
-   (if (one-in 2) (words "map" (pick "\"http://x\"" "`http://x`") "=" (pick "\"m\"" (name)) "\n") "")
-   (apply string-append (for/list ([k (in-range (random 2 r))]) (metadata)))
-   (string-join
-    (for/list ([k (in-range (random 4 r))])
-      (case (random 5 r)
-        [(0) (concept-map)]
-        [(1 2) (words "uses" (pick "\"http://s\"" "`http://s`") (maybe 2 (lambda () (words "alias" (name)))) "as" (pick "source" "queried" "target" "produced"))]
-        [(3) (words "imports" "\"http://i\"")]
-        [else (words "let" (name) "=" (expr 1) ";")]))
-    "\n")
-   "\n"
-   (string-join (for/list ([k (in-range (random 3 r))]) (group)) "\n")))
-
-;; broken : (listof Kind) pseudo-random-generator -> (listof Kind)   one token removed, doubled,
-;; swapped with the next, or replaced by one of another kind
-(define (broken ks r)
-  (define n (length ks))
-  (cond
-    [(< n 2) ks]
-    [else
-     (define k (random (sub1 n) r))
-     (define-values (before from) (split-at ks k))
-     (case (random 4 r)
-       [(0) (append before (cdr from))]
-       [(1) (append before (list (car from)) from)]
-       [(2) (append before (list (cadr from) (car from)) (cddr from))]
-       [else (append before (list (list-ref kinds (random (length kinds) r))) (cdr from))])]))
 
 (test-case "5. generated maps, a quarter broken"
   (define r (make-pseudo-random-generator))
@@ -320,22 +142,6 @@
   (check-true (> refused 400)))
 
 ;; ---- 7: every short sequence of tokens -----------------------------------------------------------------
-;; the beginnings the sequences are put after
-(define group-open (kinds-of 'group 'IDENTIFIER '|(| 'source 'IDENTIFIER '|)| '|{|))
-(define beginnings
-  (list (cons "a map" '())
-        (cons "a group" (kinds-of 'group))
-        (cons "a concept map" (kinds-of 'conceptmap 'DELIM '|{|))
-        (cons "a constant" (kinds-of 'let 'IDENTIFIER '=))
-        (cons "a rule" group-open)
-        (cons "a source" (append group-open (kinds-of 'IDENTIFIER)))
-        (cons "a condition" (append group-open (kinds-of 'IDENTIFIER 'where)))
-        (cons "a condition's number" (append group-open (kinds-of 'IDENTIFIER 'where 'NUMBER)))
-        (cons "a target" (append group-open (kinds-of 'IDENTIFIER '->)))
-        (cons "a value" (append group-open (kinds-of 'IDENTIFIER '-> 'IDENTIFIER '=)))
-        (cons "a value's number" (append group-open (kinds-of 'IDENTIFIER '-> 'IDENTIFIER '= 'NUMBER)))
-        (cons "what a rule goes on to" (append group-open (kinds-of 'IDENTIFIER 'then)))))
-
 ;; every-sequence : (listof Kind) (listof Kind) natural pseudo-random-generator -> (listof Outcome)
 ;; The answers for every sequence of up to `depth` of the kinds after a beginning. A sequence is
 ;; asked when the one before it could still become a map: once a token is refused, both parsers
@@ -360,7 +166,7 @@
 (test-case "7. every sequence of tokens, one of each kind, after each beginning"
   (define r (make-pseudo-random-generator))
   (parameterize ([current-pseudo-random-generator r]) (random-seed 82))
-  (check-equal? (length kinds) 81)
+  (check-equal? (length kinds) 82)
   (define-values (read refused)
     (for/fold ([read 0] [refused 0]) ([b (in-list beginnings)])
       (define-values (more-read more-refused) (tally (every-sequence (cdr b) kinds depth r)))
@@ -373,22 +179,8 @@
 ;; the kinds that matter there: names, strings, the keywords that are names and begin something
 ;; else, a sign
 (define after-number-kinds
-  (kinds-of 'IDENTIFIER 'STRING 'DELIM 'BDELIM 'NUMBER 'as 'in 'is 'check 'where 'log 'first 'share 'single
+  (kinds-of 'IDENTIFIER 'CALENDAR 'STRING 'DELIM 'BDELIM 'NUMBER 'as 'in 'is 'check 'where 'log 'first 'share 'single
             'type 'div '- '|(| '|)| '|.| '|,| '-> 'then))
-;; maps-completed : (listof Kind) (listof Kind) natural (listof Kind) -> (listof (listof Kind))
-;; every sequence of up to `depth` of the kinds after a beginning that the ending makes a map
-(define (maps-completed beginning among depth ending)
-  (let each ([sequence beginning] [left depth])
-    (define answer (descend (kind-tokens sequence)))
-    (cond
-      [(or (pair? answer) (= (refused-at answer) (length sequence)))
-       (define whole (append sequence ending))
-       (append (if (pair? (descend (kind-tokens whole))) (list whole) '())
-               (if (> left 0)
-                   (append* (for/list ([k (in-list among)]) (each (append sequence (list k)) (sub1 left))))
-                   '()))]
-      [else '()])))
-
 (test-case "8. after a number and after `share`: the unit, the shared rule — brag's reading too"
   (define maps
     (append (maps-completed (append group-open (kinds-of 'IDENTIFIER 'where 'NUMBER)) after-number-kinds 3 (kinds-of '|;| '|}|))
@@ -411,3 +203,33 @@
   (check-equal? (count-of '(unit target-list-mode) (reading "s -> t = 5 first;")) 1)
   (check-equal? (count-of '(share-id rule-name) (reading "s -> t share x;")) 1)           ; the rule shared, no name
   (check-equal? (count-of '(share-id rule-name) (reading "s -> t share x y;")) 2))
+
+
+;; ---- 9: after a type test -----------------------------------------------------------------------------
+;; What follows a type test and binds tighter than it applies to the test (grammar.rkt's
+;; `type-postfix`, `type-product`, `type-sum`), and at the top of an OPEN expression `as` is no
+;; operator. Every sequence of up to four of the tokens that matter there after `x is T`, in a
+;; condition in parentheses, in one without, and in a transform — each that makes a map.
+(test-case "9. after a type test, closed and open: the same tree"
+  (define maps
+    (append (maps-completed (append group-open (kinds-of 'IDENTIFIER 'where '|(| 'IDENTIFIER 'is 'IDENTIFIER)) type-test-kinds 4 (kinds-of '|)| '|;| '|}|))
+            (maps-completed (append group-open (kinds-of 'IDENTIFIER 'where 'IDENTIFIER 'is 'IDENTIFIER)) type-test-kinds 3 (kinds-of '|;| '|}|))
+            (maps-completed (append group-open (kinds-of 'IDENTIFIER '-> 'IDENTIFIER '= 'IDENTIFIER 'is 'IDENTIFIER)) type-test-kinds 3 (kinds-of '|;| '|}|))))
+  (define-values (read refused) (tally (for/list ([m (in-list maps)]) (agree (kind-tokens m) (shown m)))))
+  (define trees (for/list ([m (in-list maps)]) (car (descend (kind-tokens m)))))
+  (printf "  maps a type test begins the end of: ~a, each read by both to one tree (~a with something applied to the test)\n"
+          (length maps) (count (lambda (t) (regexp-match? #rx"[(](?:postfix|multiplicative|additive)-expr [(]type-expr" (format "~s" t))) trees))
+  (check-true (> (length maps) 1500))
+  (check-equal? read (length maps))
+  (define (rule text) (cadddr (cadr (car (descend (text-tokens (string-append "group g(source s) { " text " }")))))))
+  (define (has? text pattern) (regexp-match? pattern (format "~s" (rule text))))
+  ;; a product, a sum, an index, a function after a test apply to the test; a name is the type's
+  (check-true (has? "s where (a is T * b) -> t;" #rx"[(]multiplicative-expr [(]type-expr .*\"is\" [(]type-spec [(]identifier T[)][)][)] \"[*]\""))
+  (check-true (has? "s where (a is T + b * c) -> t;" #rx"[(]additive-expr [(]type-expr .*[)] \"[+]\" [(]multiplicative-expr .* \"[*]\""))
+  (check-true (has? "s where (a is T[0].b) -> t;" #rx"[(]postfix-expr [(]type-expr .*[)] [(]postfix-tail [(]indexer .*[(]postfix-tail [(]invocation [(]member"))
+  (check-true (has? "s where (a is T.b.f()) -> t;" #rx"[(]type-spec [(]identifier T[)] [(]identifier b[)][)][)] [(]postfix-tail [(]invocation [(]function-call [(]identifier f"))
+  ;; `as`: FHIRPath's in brackets, the variable's name after an open expression
+  (check-true (has? "s where (a as T) -> t;" #rx"\"as\" [(]type-spec"))
+  (check-true (has? "s where a as T -> t;" #rx"[(]salias [(]identifier T"))
+  (check-true (has? "s -> t = a as v;" #rx"[(]salias [(]identifier v"))
+  (check-true (has? "s -> t = (a as T) as v;" #rx"\"as\" [(]type-spec [(]identifier T.*[(]salias [(]identifier v")))

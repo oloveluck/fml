@@ -44,6 +44,18 @@ jobs:
         run: |
           git clone -q --depth 1 https://github.com/FHIR/interversion /tmp/interversion
           raco fml --parse-corpus /tmp/interversion/r4
+      # The specification's own grammar as ANTLR reads it: parser/mapping.g4, as vendored, with
+      # FHIRPath N1's parser rules where its stub is (tests/antlr-grammar.rkt makes the file),
+      # given to the ANTLR tool, and its lexer and parser held to the tokenizer and the parser in
+      # use over the test corpus. The jar is pinned by its SHA-256. Before it, the tokenizer held
+      # to the published token rules.
+      - name: The specification's grammar, given to ANTLR
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/antlr.jar" https://repo1.maven.org/maven2/org/antlr/antlr4/4.13.2/antlr4-4.13.2-complete.jar
+          echo "eae2dfa119a64327444672aff63e9ec35a20180dc5b8090b7a6ab85125df4d76  $RUNNER_TEMP/antlr.jar" | sha256sum -c -
+          if [ -d /tmp/interversion/r4 ]; then export FML_INTERVERSION=/tmp/interversion/r4; fi
+          raco test tests/lexer-test.rkt
+          FML_ANTLR="$RUNNER_TEMP/antlr.jar" raco test tests/antlr-test.rkt
       - name: Build the documentation
         run: |
           raco scribble +m --html --dest site --dest-name index.html --redirect-main https://docs.racket-lang.org/ ++style scribblings/manual.css scribblings/fml.scrbl

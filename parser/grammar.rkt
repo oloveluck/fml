@@ -52,8 +52,9 @@ extends-clause  : /"extends" identifier
 type-mode       : /"<<" ("types" | "type" "+") /">>"
 
 frule           : rule-sources (/"->" rule-targets)? dependent? rule-name? /";"
-;; the text writes a rule's name in double quotes, the g4 as a bare id (never a keyword)
-rule-name       : DELIM | STRING | IDENTIFIER | "type"
+;; the text writes a rule's name in double quotes, the g4 as a bare id: never one of ITS keywords —
+;; the words that are keywords here alone are ids to it
+rule-name       : DELIM | STRING | IDENTIFIER | CALENDAR | "type" | "conceptmap" | "prefix" | "unmapped" | "for"
 ;; the text's short form of the identity transform: `src -> tgt: type, subtype;` is
 ;; `src.type -> tgt.type; src.subtype -> tgt.subtype;`
 short-rule      : rule-context /"->" rule-context /":" identifier (/"," identifier)* /";"
@@ -68,8 +69,8 @@ upper-bound     : NUMBER | "*"
 source-default  : /"default" /"(" fp-expr /")"
 source-list-mode : "first" | "not_first" | "last" | "not_last" | "only_one"
 salias          : /"as" identifier
-where-clause    : /"where" fp-expr
-check-clause    : /"check" fp-expr
+where-clause    : /"where" open-expr
+check-clause    : /"check" open-expr
 log-clause      : /"log" /"(" fp-expr /")"
 
 ;; group invocations, the last of which may be followed by a set of dependent rules
@@ -80,10 +81,10 @@ rule-targets    : rule-target (/"," rule-target)*
 rule-target     : rule-context (/"=" transform)? salias? target-list-mode?
                 | function-call salias?
 target-list-mode : "first" | "last" | "single" | "share" share-id?
-share-id        : IDENTIFIER
+share-id        : IDENTIFIER | CALENDAR
 ;; literal | copy-context | invocation — all FHIRPath primaries (incl. the FML dialect's
 ;; double-quoted strings, which the fp literal below admits as DELIM)
-transform       : fp-expr
+transform       : open-expr
 
 ;; a dependent group call (`then item(item, tgt)`) — distinct from fp's function-call `invocation`
 gcall           : identifier /"(" arg-list? /")"
@@ -96,15 +97,44 @@ and-expr            : membership-expr     (@and-op membership-expr)*
 membership-expr     : equality-expr       (@membership-op equality-expr)*
 equality-expr       : inequality-expr     (@equality-op inequality-expr)*
 inequality-expr     : union-expr          (@inequality-op union-expr)*
-;; NOTE: the fp `as` OPERATOR is omitted here — `create('X') as var` must read as a target
-;; alias, not a type cast (the .as() FUNCTION form remains); `is` stays (`where $this is Quantity`)
 union-expr          : type-expr           (@union-op type-expr)*
-type-expr           : additive-expr       (@type-op type-spec)*
-type-op             : "is"
+;; fhirpath.g4 writes the expression as ONE left-recursive rule, which ANTLR reads by precedence:
+;; what follows a type test and binds tighter than it applies to the TEST — `a is T * b` is
+;; `(a is T) * b`, `a is T[0]` is `(a is T)[0]`, `a is T.f()` is `(a is T).f()` (a `.name` with no
+;; bracket after it is one more name of the type). A cascade does not read those by itself; the
+;; `type-postfix`, `type-product` and `type-sum` do (in that order: a product after a sum is the
+;; sum's operand). In the trees the parser makes they are nested as fhirpath.g4 nests them
+;; (descent.rkt's `nested-type-expr`: `(multiplicative-expr (type-expr a "is" T) "*" b)`).
+type-expr           : additive-expr       (@type-op type-spec type-postfix? type-product* type-sum*)*
+type-op             : "is" | "as"
 type-spec           : identifier (/"." identifier)*
+type-postfix        : (/"[" fp-expr /"]" | /"." (function-call | special-var)) postfix-tail*
+type-product        : @multiplicative-op unary-expr
+type-sum            : @additive-op multiplicative-expr
 additive-expr       : multiplicative-expr (@additive-op multiplicative-expr)*
 multiplicative-expr : unary-expr          (@multiplicative-op unary-expr)*
-unary-expr          : @polarity-op? postfix-expr
+;; fhirpath.g4: `('+' | '-') expression` — a sign before a signed expression too (`- - x`)
+unary-expr          : @polarity-op unary-expr | postfix-expr
+
+;; An expression that stands OPEN in a rule — a condition written without parentheses, a
+;; transform — is followed by the rule's own words, and `as` after it names the variable
+;; (`tgt.a = create('X') as x`, `where a.b as v`). So at the top of such an expression `as` is no
+;; operator; inside any bracket of it, it is FHIRPath's again (`where (v as Quantity).value > 5`).
+;; Where mapping.g4 has `fhirPath` — `let … = e;`, `default (e)`, `where (e)`, `check (e)`,
+;; `log (e)` — the expression is closed, and `as` is always FHIRPath's.
+;; The rules are the cascade's down to the type test, under names of their own (brag has one rule
+;; to a name); the trees the parser makes carry the cascade's names (`fp-expr`, `implies-expr` …),
+;; which is what the lowering reads, and the test reads brag's the same way.
+open-expr           : open-implies
+open-implies        : open-or             (@implies-op open-or)*
+open-or             : open-and            (@or-op open-and)*
+open-and            : open-membership     (@and-op open-membership)*
+open-membership     : open-equality       (@membership-op open-equality)*
+open-equality       : open-inequality     (@equality-op open-inequality)*
+open-inequality     : open-union          (@inequality-op open-union)*
+open-union          : open-type           (@union-op open-type)*
+open-type           : additive-expr       (@open-type-op type-spec type-postfix? type-product* type-sum*)*
+open-type-op        : "is"
 
 postfix-expr        : primary postfix-tail*
 postfix-tail        : invocation | indexer
@@ -125,7 +155,7 @@ special-var         : "$this" | "$index" | "$total"
 external-constant   : EXTERNAL
 
 ;; keyword tokens usable as plain identifiers inside expressions and FML contexts
-identifier          : IDENTIFIER | BDELIM | "as" | "is" | "in" | "contains" | "where" | "check" | "log"
+identifier          : IDENTIFIER | CALENDAR | BDELIM | "as" | "is" | "in" | "contains" | "where" | "check" | "log"
                     | "first" | "last" | "single" | "share" | "default" | "div" | "mod"
                     | "source" | "target" | "map" | "uses" | "alias" | "let" | "group" | "extends"
                     | "conceptmap" | "prefix" | "types" | "type" | "queried" | "produced" | "unmapped" | "for"
@@ -134,10 +164,11 @@ identifier          : IDENTIFIER | BDELIM | "as" | "is" | "in" | "contains" | "w
 ;; the FML dialect also admits "double-quoted" strings inside expressions (qr2cda-eval's iif)
 literal             : quantity | STRING | DELIM | BOOL | DATE | DATETIME | TIME | "{" "}"
 quantity            : NUMBER unit?
-;; fhirpath.g4's unit is dateTimePrecision | pluralDateTimePrecision | STRING: the calendar words
-;; are IDENTIFIER tokens here, and a unit is never one of the keywords that are names too — `5 in
-;; x` is a membership test, `= 5 as v` an alias, `= 5 first` a list mode, and nothing else
-unit                : IDENTIFIER | STRING
+;; fhirpath.g4's unit is dateTimePrecision | pluralDateTimePrecision | STRING: a calendar word
+;; (the tokenizer's CALENDAR: `year` … `milliseconds`, which are names everywhere else) or a
+;; 'string'. No other name is a unit: `= 5 kg;` is the number 5 in a rule named `kg`, as the
+;; official grammars read it, and a UCUM unit is written `5 'kg'`
+unit                : CALENDAR | STRING
 
 implies-op          : "implies"
 and-op              : "and"

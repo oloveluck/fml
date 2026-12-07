@@ -14,16 +14,15 @@
 ;;; side of that).
 
 (require racket/contract racket/match racket/string racket/list
+         "token.rkt"
          "lexer.rkt"
          "ast.rkt"
          "descent.rkt"
-         (only-in brag/support token-struct-type token-struct-val token-struct-skip?
-                  token-struct-line token-struct-column token-struct-offset token-struct-span)
          (only-in fhirpath/parser/ast lower)
          (only-in fhir/result/result ok err ok? err?)
          (only-in "../error.rkt" fml-error)
          (only-in fhirpath/print fhirpath->string)
-         (only-in fhir/diagnostic exn->diagnostic refusal-diagnostic diagnostic->string attach-loc! loc diagnostic diagnostic? raise-diagnostic))
+         (only-in fhir/diagnostic exn->diagnostic refusal-diagnostic diagnostic->string attach-loc! loc loc-position diagnostic diagnostic? diagnostic-loc raise-diagnostic))
 
 (provide (contract-out
           ;; (ok fml-map) | (err fml-error) — a parse error carries its diagnostic (positions in `source`)
@@ -58,7 +57,7 @@
     ;; lines), so the text a position names is read from the text with its line ends as `\n` — on
     ;; a file with Windows line ends every note quoted the text some lines up
     (define text (regexp-replace* #rx"\r\n" src "\n"))
-    (define toks (tokens-of text))
+    (define-values (toks comments) (tokens+comments text))
     (define answer (descend toks))
     (cond
       [(refused? answer) (failure (refusal toks answer source))]
@@ -66,17 +65,18 @@
        (define d (car answer))
        (parameterize ([current-locs (cdr answer)] [current-source source])
          (define m (lower-doc d))
-         (hash-set! notes m (beyond-specification d text))
+         (hash-set! notes m (in-text-order (append (beyond-specification d text) (comment-notes comments))))
          (ok m))])))
 
 ;; tokens-of : text -> (listof Token)   the text's tokens, spaces and comments left out
 (define (tokens-of text)
-  (define next (tokenize (open-input-string text)))
-  (let loop ([acc '()])
-    (define t (next))
-    (cond [(void? t) (reverse acc)]
-          [(token-struct-skip? t) (loop acc)]
-          [else (loop (cons t acc))])))
+  (define-values (toks comments) (tokens+comments text))
+  toks)
+
+;; tokens+comments : text -> (values (listof Token) (listof Token))   the tokens the parser
+;; reads, and the `///` lines that are comments: a `///` line is the map's metadata at the map's
+;; head, and anywhere after it a comment, as every `//` line is to HL7's lexer (lexer.rkt)
+(define (tokens+comments text) (tokenize/comments text))
 
 ;; refusal : (listof Token) Refused source-name|#f -> diagnostic   "unexpected identifier `oops`"
 ;; at the token that cannot stand where it does; "the map ends after `{`", at the last token,
@@ -84,10 +84,10 @@
 (define (refusal toks r source)
   (define end? (= (refused-at r) (length toks)))
   (define t (list-ref toks (if end? (sub1 (length toks)) (refused-at r))))
-  (define value (token-struct-val t))
-  (refusal-diagnostic 'fml (token-struct-type t)
+  (define value (tok-val t))
+  (refusal-diagnostic 'fml (if (eq? (tok-type t) 'CALENDAR) 'IDENTIFIER (tok-type t))   ; `day` is a name
                       (if (or (string? value) (symbol? value)) value (format "~s" value))   ; true, @2020: as Racket writes them
-                      (loc source (token-struct-line t) (add1 (token-struct-column t)) (token-struct-offset t) (token-struct-span t))
+                      (loc source (tok-line t) (add1 (tok-column t)) (tok-offset t) (tok-span t))
                       #:end? end? #:unit "map"))
 
 ;; failure : diagnostic -> err   the error, its message the positioned one-liner
@@ -181,6 +181,21 @@
       [(cons (? symbol?) parts) (append-map walk (filter pair? parts))]
       [_ '()]))
   (walk d))
+
+;; comment-notes : (listof Token) -> (listof diagnostic)   a `///` line after the map's head that
+;; reads as metadata (`/// title = 'x'` under a `uses`) is said: it states nothing there
+(define (comment-notes comments)
+  (for/list ([t (in-list comments)]
+             #:unless (equal? (car (lower-metadata (list 'metadata (tok-val t)))) ""))
+    (diagnostic 'fml 'check 'warning
+                (format "`///~a` stands after the map's head and is read as a comment: metadata lines stand before the map's `uses`, `imports` and groups"
+                        (car (regexp-split #rx"[\r\n]" (tok-val t))))
+                (loc (current-source) (tok-line t) (add1 (tok-column t)) (tok-offset t) (tok-span t)))))
+;; in-text-order : (listof diagnostic) -> (listof diagnostic)   by where each stands (one with no
+;; place last; two at one place as they came)
+(define (in-text-order ds)
+  (define (position d) (let ([l (diagnostic-loc d)]) (or (and l (loc-position l)) +inf.0)))
+  (sort ds < #:key position))
 
 ;; parenthesized? : string -> boolean   one pair of parentheses holds the whole text
 ;; ("(a) or (b)" is not; a parenthesis inside a 'string' or "string" is text)
@@ -484,6 +499,16 @@ EOF
                                          "  src -> tgt: b, c;\n"
                                          "}\n"))
                 '())
+  ;; a `///` line after the map's head is a comment, as every `//` line is to HL7's lexer; one
+  ;; that reads as metadata is said, one of plain words is not
+  (check-match (notes-of (string-append "map \"http://x\" = \"m\"\n"
+                                        "uses \"http://s\" as source\n"
+                                        "/// title = 'late'\n"
+                                        "group g(source src, target tgt) {\n"
+                                        "  /// copies a\n"
+                                        "  src.a -> tgt.a;\n"
+                                        "}\n"))
+               (list (list 3 'warning (regexp #rx"^`/// title = 'late'` stands after the map's head and is read as a comment"))))
   ;; a text is parsed once for a source name: the same map again (its positions and notes with it),
   ;; another map for another name or another text; a text that does not parse is asked again
   (let* ([text "/// url = \"http://x/StructureMap/once\"\n/// name = \"once\"\ngroup g(source s, target t) {\n  s.a as a where a.b -> t.a = a;\n}\n"]
@@ -517,10 +542,30 @@ EOF
   (require (prefix-in g: "grammar.rkt")
            (only-in brag/support token)
            (only-in fhir/diagnostic error-position))
-  (provide tokens-of brag-answer)
-  ;; token-thunk : (listof Token) -> (-> Token|void)   the tokens, one a call, as brag reads them
+  (provide tokens-of brag-answer brag-syntax)
+  ;; token-thunk : (listof Token) -> (-> brag-token|void)   the tokens, one a call, as brag reads them
   (define (token-thunk toks)
-    (lambda () (if (null? toks) (void) (begin0 (car toks) (set! toks (cdr toks))))))
+    (lambda ()
+      (cond [(null? toks) (void)]
+            [else (define t (car toks))
+                  (set! toks (cdr toks))
+                  (token (tok-type t) (tok-val t) #:position (tok-offset t) #:line (tok-line t) #:column (tok-column t) #:span (tok-span t))])))
+  ;; brag-syntax : (listof Token) -> syntax   brag's own tree of tokens it reads, every node with
+  ;; where it stood (tests/antlr-test.rkt asks what stands at a place)
+  (define (brag-syntax toks)
+    (let renamed ([s (g:parse (token-thunk toks))])
+      (define parts (syntax->list s))
+      (if (and parts (pair? parts) (symbol? (syntax-e (car parts))))
+          (datum->syntax s (cons (published (syntax-e (car parts))) (map renamed (cdr parts))) s s)
+          s)))
+  ;; published : rule-name -> rule-name   a rule of an OPEN expression (grammar.rkt) by the name
+  ;; the parser's trees carry: the cascade's
+  (define (published name)
+    (case name
+      [(open-expr) 'fp-expr] [(open-implies) 'implies-expr] [(open-or) 'or-expr] [(open-and) 'and-expr]
+      [(open-membership) 'membership-expr] [(open-equality) 'equality-expr]
+      [(open-inequality) 'inequality-expr] [(open-union) 'union-expr] [(open-type) 'type-expr]
+      [else name]))
   ;; brag-reading : (listof Token) -> (cons Tree Places) | index   brag's tree of the tokens, or
   ;; the token its parser stops on. It names a token: when the tokens run out, the last one.
   ;; (The tokens' offsets must differ: the token is found by where the error says it is.)
@@ -528,7 +573,7 @@ EOF
     (with-handlers ([exn:fail?
                      (lambda (e)
                        (define at (error-position e))
-                       (or (for/first ([t (in-list toks)] [k (in-naturals)] #:when (eqv? (token-struct-offset t) at)) k)
+                       (or (for/first ([t (in-list toks)] [k (in-naturals)] #:when (eqv? (tok-offset t) at)) k)
                            (raise e)))])
       (define-values (d places) (syntax->datum/places (g:parse (token-thunk toks))))
       (cons d places)))
@@ -543,8 +588,8 @@ EOF
   (define (brag-answer toks #:likely [likely 'read])
     (define n (length toks))
     (define (with-one-more)
-      (define at (if (zero? n) 1 (let ([z (list-ref toks (sub1 n))]) (+ (token-struct-offset z) (token-struct-span z) 1))))
-      (define stops (brag-reading (append toks (list (token '|;| ";" #:position at #:line 1 #:column 0 #:span 1)))))
+      (define at (if (zero? n) 1 (let ([z (list-ref toks (sub1 n))]) (+ (tok-offset z) (tok-span z) 1))))
+      (define stops (brag-reading (append toks (list (tok '|;| ";" at 1 0 1)))))
       (if (pair? stops) n stops))
     (cond
       [(eq? likely 'read)
@@ -567,7 +612,10 @@ EOF
     (define places (make-hasheq))
     (define (walk s)
       (define l (syntax->list s))
-      (cond [l (define d (map walk l))
+      (cond [l (define d (let* ([parts (map walk l)]
+                                [named (if (and (pair? parts) (symbol? (car parts))) (cons (published (car parts)) (cdr parts)) parts)])
+                           ;; a type test with what follows it, nested as the parser nests it
+                           (if (and (pair? named) (eq? (car named) 'type-expr)) (nested-type-expr (cdr named)) named)))
                (when (and (pair? d) (memq (car d) placed) (syntax-line s))
                  (hash-set! places d (list (syntax-line s) (syntax-column s) (syntax-position s) (syntax-span s))))
                d]

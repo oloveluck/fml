@@ -16,9 +16,10 @@
 ;;; this one refuses at. The token refused is the first that no map could hold where it stands.
 ;;;
 ;;; Data definitions.
-;;; A Token is a brag token-struct (lexer.rkt): its type a symbol — a named kind (IDENTIFIER NUMBER
-;;;   STRING DELIM BDELIM BOOL DATE DATETIME TIME EXTERNAL METADATA) or the text of a keyword or a
-;;;   mark (`where`, `->`, `;`) — its value, and where it stood (line, column, offset, span).
+;;; A Token is a `tok` (token.rkt; the tokenizer, lexer.rkt, makes them): its type a symbol — a
+;;;   named kind (IDENTIFIER CALENDAR NUMBER STRING DELIM BDELIM BOOL DATE DATETIME TIME EXTERNAL
+;;;   METADATA) or the text of a keyword or a mark (`where`, `->`, `;`) — its value, and where it
+;;;   stood (line, column, offset, span).
 ;;; A Tree is brag's datum for the grammar: (rule-name part …), each part a Tree or a token's
 ;;;   value. A token the grammar cuts (`/`) is not in it, and what a bracket or a repetition
 ;;;   groups, or a rule the grammar splices (`@`), is spliced in. It is what parse.rkt lowers.
@@ -35,24 +36,49 @@
 ;;;
 ;;; Two forms the grammar reads two ways, and the one reading taken (what ANTLR's parser of the
 ;;; official grammars does with an optional part: it is taken when it can be):
-;;;   a NUMBER and the name or 'string' after it are a quantity with its unit (`= 5 days;`,
-;;;     `= 5 'kg';`), not the number and the rule's name;
+;;;   a NUMBER and the calendar word or 'string' after it are a quantity with its unit
+;;;     (`= 5 days;`, `= 5 'kg';`), not the number and the rule's name (any other name after a
+;;;     number is the rule's name: `= 5 kg;`, as fhirpath.g4's `unit` reads it);
 ;;;   `share` and the name after it are the list mode with the rule it shares with (`share x;`),
 ;;;     not `share` and the rule's name.
 ;;; brag's parser answers the same for every such text of the test.
 
 (require racket/contract
-         (only-in brag/support token-struct? token-struct-type token-struct-val
-                  token-struct-line token-struct-column token-struct-offset token-struct-span))
+         "token.rkt")
 
 (provide (struct-out refused)
+         nested-type-expr
          (contract-out
           ;; descend : (listof Token) -> (cons Tree Places) | Refused
-          [descend (-> (listof token-struct?) (or/c (cons/c pair? hash?) refused?))]
+          [descend (-> (listof tok?) (or/c (cons/c pair? hash?) refused?))]
           ;; the rules whose place is kept
           [placed (listof symbol?)]))
 
 (struct refused (at) #:transparent)
+
+;; nested-type-expr : (listof part) -> Tree   the tree of `additive-expr (type-op type-spec
+;; type-postfix? type-product* type-sum*)*` from its parts in order, nested as fhirpath.g4 nests it: the type
+;; tests one `type-expr` for as long as nothing stands between two, and what follows a test a node
+;; of the rule it continues — `postfix-expr`, `multiplicative-expr`, `additive-expr` — whose first
+;; part is the test so far. (The parser's own trees and, in the tests, the published grammar's go
+;; through it.)
+(define (nested-type-expr parts)
+  (let loop ([test (list (car parts))]                           ; the type-expr being written, newest first
+             [rest (cdr parts)])
+    (define (tested) (cons 'type-expr (reverse test)))
+    (cond
+      [(null? rest) (tested)]
+      [(string? (car rest)) (loop (list* (cadr rest) (car rest) test) (cddr rest))]
+      [else
+       (define after (cdr (car rest)))                           ; (type-postfix first tail …) | (type-product op operand) | (type-sum op operand)
+       (define continued
+         (cond [(eq? (car (car rest)) 'type-postfix)
+                `(postfix-expr ,(tested)
+                               (postfix-tail ,(if (eq? (car (car after)) 'fp-expr) (list 'indexer (car after)) (list 'invocation (car after))))
+                               ,@(cdr after))]
+               [(eq? (car (car rest)) 'type-product) (list 'multiplicative-expr (tested) (car after) (cadr after))]
+               [else (list 'additive-expr (tested) (car after) (cadr after))]))
+       (loop (list continued) (cdr rest))])))
 
 ;; the rules whose Trees remember where they stood: what a check, a note of the specification or
 ;; an error of a run points at
@@ -62,20 +88,19 @@
 ;; ---- the kinds of token the rules choose by ------------------------------------------------------
 ;; identifier : IDENTIFIER | BDELIM | the keywords that are also names
 (define identifier-kinds
-  '(IDENTIFIER BDELIM as is in contains where check log first last single share default div mod
+  '(IDENTIFIER CALENDAR BDELIM as is in contains where check log first last single share default div mod
     source target map uses alias let group extends conceptmap prefix types type queried produced
     unmapped for not_first not_last only_one))
-(define unit-kinds '(IDENTIFIER STRING))
+(define unit-kinds '(CALENDAR STRING))
 (define literal-kinds '(STRING DELIM BOOL DATE DATETIME TIME))
 (define special-kinds '($this $index $total))
-(define rule-name-kinds '(DELIM STRING IDENTIFIER type))
+(define rule-name-kinds '(DELIM STRING IDENTIFIER CALENDAR type conceptmap prefix unmapped for))
 (define source-list-modes '(first not_first last not_last only_one))
 (define target-list-modes '(first last single share))
 (define model-modes '(source queried target produced))
 (define concept-operators '(= != <= >= - ~ < >))
 
-;; the operators of the FHIRPath cascade, lowest precedence first (the fp `as` is left out: a
-;; target's alias)
+;; the operators of the FHIRPath cascade, lowest precedence first
 (define implies-ops '(implies))
 (define or-ops '(or xor))
 (define and-ops '(and))
@@ -98,7 +123,7 @@
     ;; peek : [how-far] -> a token's kind | #f past the end
     (define (peek [ahead 0])
       (define k (+ i ahead))
-      (and (< k n) (token-struct-type (vector-ref toks k))))
+      (and (< k n) (tok-type (vector-ref toks k))))
     ;; at? : (listof kind) -> boolean   the next token is of one of these kinds
     (define (at? kinds) (and (memq (peek) kinds) #t))
     ;; refuse : -> does not return   the next token cannot stand here (or the map ends here)
@@ -106,7 +131,7 @@
     ;; take : kind … -> a token's value   the next token, which must be of one of these kinds
     (define (take . kinds) (take-of kinds))
     (define (take-of kinds)
-      (cond [(memq (peek) kinds) (begin0 (token-struct-val (vector-ref toks i)) (set! i (add1 i)))]
+      (cond [(memq (peek) kinds) (begin0 (tok-val (vector-ref toks i)) (set! i (add1 i)))]
             [else (refuse)]))
     ;; at-place : Tree index -> Tree   the tree remembers where it stood: from the token at
     ;; `from` to the last one read
@@ -114,8 +139,8 @@
       (define a (vector-ref toks from))
       (define z (vector-ref toks (sub1 i)))
       (hash-set! places tree
-                 (list (token-struct-line a) (token-struct-column a) (token-struct-offset a)
-                       (- (+ (token-struct-offset z) (token-struct-span z)) (token-struct-offset a))))
+                 (list (tok-line a) (tok-column a) (tok-offset a)
+                       (- (+ (tok-offset z) (tok-span z)) (tok-offset a))))
       tree)
     ;; optional : (listof kind) (-> Tree) -> (listof Tree)   the part when its first token is next
     (define (optional kinds part) (if (at? kinds) (list (part)) '()))
@@ -297,7 +322,7 @@
       (define name (optional rule-name-kinds rule-name))
       (take '|;|)
       (at-place `(frule ,sources ,@targets ,@then ,@name) from))
-    ;; rule-name : DELIM | STRING | IDENTIFIER | "type"
+    ;; rule-name : DELIM | STRING | IDENTIFIER | CALENDAR | "type" | "conceptmap" | "prefix" | "unmapped" | "for"
     (define (rule-name)
       (define from i)
       (at-place (list 'rule-name (take-of rule-name-kinds)) from))
@@ -342,16 +367,16 @@
     (define (source-list-mode) (list 'source-list-mode (take-of source-list-modes)))
     ;; salias : /"as" identifier
     (define (salias) (take 'as) (list 'salias (identifier)))
-    ;; where-clause : /"where" fp-expr
+    ;; where-clause : /"where" open-expr
     (define (where-clause)
       (define from i)
       (take 'where)
-      (at-place (list 'where-clause (fp-expr)) from))
-    ;; check-clause : /"check" fp-expr
+      (at-place (list 'where-clause (open-expr)) from))
+    ;; check-clause : /"check" open-expr
     (define (check-clause)
       (define from i)
       (take 'check)
-      (at-place (list 'check-clause (fp-expr)) from))
+      (at-place (list 'check-clause (open-expr)) from))
     ;; log-clause : /"log" /"(" fp-expr /")"
     (define (log-clause) (take 'log) (list 'log-clause (in-parentheses)))
     ;; in-parentheses : -> Tree   /"(" fp-expr /")"
@@ -398,17 +423,17 @@
          (define alias (optional '(as) salias))
          (define mode (optional target-list-modes target-list-mode))
          (at-place `(rule-target ,context ,@value ,@alias ,@mode) from)]))
-    ;; target-list-mode : "first" | "last" | "single" | "share" share-id? ; share-id : IDENTIFIER
+    ;; target-list-mode : "first" | "last" | "single" | "share" share-id? ; share-id : IDENTIFIER | CALENDAR
     ;; (a name after `share` is the rule shared with, never the rule's own name)
     (define (target-list-mode)
       (define from i)
       (define mode (take-of target-list-modes))
-      (define shared (if (equal? mode "share") (optional '(IDENTIFIER) (lambda () (list 'share-id (take 'IDENTIFIER)))) '()))
+      (define shared (if (equal? mode "share") (optional '(IDENTIFIER CALENDAR) (lambda () (list 'share-id (take 'IDENTIFIER 'CALENDAR)))) '()))
       (at-place `(target-list-mode ,mode ,@shared) from))
-    ;; transform : fp-expr
+    ;; transform : open-expr
     (define (transform)
       (define from i)
-      (at-place (list 'transform (fp-expr)) from))
+      (at-place (list 'transform (open-expr)) from))
 
     ;; ---- the FHIRPath cascade (fhirpath's rule names, so its lowering reads the trees) ---------------
     ;; binary : rule-name (-> Tree) (listof kind) -> Tree   operand (@op operand)*
@@ -417,50 +442,87 @@
         (cond [(at? ops) (define op (take-of ops))
                          (loop (list* (operand) op acc))]
               [else (cons rule (reverse acc))])))
-    ;; fp-expr : implies-expr
-    (define (fp-expr) (list 'fp-expr (implies-expr)))
+    ;; An expression is CLOSED (`fp-expr`: in brackets, or where mapping.g4 has `fhirPath`) or OPEN
+    ;; (`open-expr`: a condition without parentheses, a transform — the rule's own words follow
+    ;; it). They differ in one thing: at the top of an open expression `as` is no operator, it
+    ;; names the variable. The trees of both carry the cascade's names, which the lowering reads.
+    ;; fp-expr : implies-expr ; open-expr : open-implies
+    (define (fp-expr) (list 'fp-expr (implies-expr #f)))
+    (define (open-expr) (list 'fp-expr (implies-expr #t)))
     ;; implies-expr : or-expr (@implies-op or-expr)*
-    (define (implies-expr) (binary 'implies-expr or-expr implies-ops))
+    (define (implies-expr open?) (binary 'implies-expr (lambda () (or-expr open?)) implies-ops))
     ;; or-expr : and-expr (@or-op and-expr)*
-    (define (or-expr) (binary 'or-expr and-expr or-ops))
+    (define (or-expr open?) (binary 'or-expr (lambda () (and-expr open?)) or-ops))
     ;; and-expr : membership-expr (@and-op membership-expr)*
-    (define (and-expr) (binary 'and-expr membership-expr and-ops))
+    (define (and-expr open?) (binary 'and-expr (lambda () (membership-expr open?)) and-ops))
     ;; membership-expr : equality-expr (@membership-op equality-expr)*
-    (define (membership-expr) (binary 'membership-expr equality-expr membership-ops))
+    (define (membership-expr open?) (binary 'membership-expr (lambda () (equality-expr open?)) membership-ops))
     ;; equality-expr : inequality-expr (@equality-op inequality-expr)*
-    (define (equality-expr) (binary 'equality-expr inequality-expr equality-ops))
+    (define (equality-expr open?) (binary 'equality-expr (lambda () (inequality-expr open?)) equality-ops))
     ;; inequality-expr : union-expr (@inequality-op union-expr)*
-    (define (inequality-expr) (binary 'inequality-expr union-expr inequality-ops))
+    (define (inequality-expr open?) (binary 'inequality-expr (lambda () (union-expr open?)) inequality-ops))
     ;; union-expr : type-expr (@union-op type-expr)*
-    (define (union-expr) (binary 'union-expr type-expr union-ops))
-    ;; type-expr : additive-expr (@type-op type-spec)* ; type-op : "is"
-    (define (type-expr)
+    (define (union-expr open?) (binary 'union-expr (lambda () (type-expr open?)) union-ops))
+    ;; type-expr : additive-expr (@type-op type-spec)* ; type-op : "is" | "as"
+    ;; open-type : additive-expr (@open-type-op type-spec)* ; open-type-op : "is"
+    ;; (each with `type-postfix? type-product* type-sum*` after a type-spec: what follows a type
+    ;; test and binds tighter applies to the test, as fhirpath.g4's one left-recursive rule reads it)
+    (define (type-expr open?)
+      (define ops (if open? '(is) '(is as)))
       (let loop ([acc (list (additive-expr))])
-        (cond [(at? '(is)) (define op (take 'is))
-                           (loop (list* (type-spec) op acc))]
-              [else (cons 'type-expr (reverse acc))])))
+        (cond [(at? ops) (define op (take-of ops))
+                         (define spec (type-spec))
+                         (define postfix (optional '(|[| |.|) type-postfix))
+                         (define products (repeated multiplicative-ops type-product))
+                         (define sums (repeated additive-ops type-sum))
+                         (loop (append (reverse sums) (reverse products) postfix (list* spec op acc)))]
+              [else (nested-type-expr (reverse acc))])))
+    ;; type-postfix : (/"[" fp-expr /"]" | /"." (function-call | special-var)) postfix-tail*
+    (define (type-postfix)
+      (define first
+        (cond [(at? '(|[|)) (take '|[|) (begin0 (fp-expr) (take '|]|))]
+              [else (take '|.|) (if (at? special-kinds) (special-var) (function-call))]))
+      `(type-postfix ,first ,@(postfix-tails)))
+    ;; type-product : @multiplicative-op unary-expr
+    (define (type-product)
+      (define op (take-of multiplicative-ops))
+      (list 'type-product op (unary-expr)))
+    ;; type-sum : @additive-op multiplicative-expr
+    (define (type-sum)
+      (define op (take-of additive-ops))
+      (list 'type-sum op (multiplicative-expr)))
     ;; type-spec : identifier (/"." identifier)*
-    (define (type-spec) (cons 'type-spec (dotted)))
+    ;; (a `.` before a function's name or a `$this` is not the type's: it begins a type-tail)
+    (define (type-spec)
+      (let loop ([acc (list (identifier))])
+        (cond [(and (at? '(|.|))
+                    (not (memq (peek 1) special-kinds))
+                    (not (and (memq (peek 1) identifier-kinds) (eq? (peek 2) '|(|))))
+               (take '|.|)
+               (loop (cons (identifier) acc))]
+              [else (cons 'type-spec (reverse acc))])))
     ;; additive-expr : multiplicative-expr (@additive-op multiplicative-expr)*
     (define (additive-expr) (binary 'additive-expr multiplicative-expr additive-ops))
     ;; multiplicative-expr : unary-expr (@multiplicative-op unary-expr)*
     (define (multiplicative-expr) (binary 'multiplicative-expr unary-expr multiplicative-ops))
-    ;; unary-expr : @polarity-op? postfix-expr
+    ;; unary-expr : @polarity-op unary-expr | postfix-expr
     (define (unary-expr)
       (cond [(at? polarity-ops) (define sign (take-of polarity-ops))
-                                (list 'unary-expr sign (postfix-expr))]
+                                (list 'unary-expr sign (unary-expr))]
             [else (list 'unary-expr (postfix-expr))]))
     ;; postfix-expr : primary postfix-tail*
     ;; postfix-tail : invocation | indexer ; indexer : /"[" fp-expr /"]"
-    (define (postfix-expr)
-      (let loop ([acc (list (primary))])
+    (define (postfix-expr) `(postfix-expr ,(primary) ,@(postfix-tails)))
+    ;; postfix-tails : -> (listof Tree)   postfix-tail*
+    (define (postfix-tails)
+      (let loop ([acc '()])
         (case (peek)
           [(|.|) (loop (cons (list 'postfix-tail (invocation)) acc))]
           [(|[|) (take '|[|)
                  (define index (fp-expr))
                  (take '|]|)
                  (loop (cons (list 'postfix-tail (list 'indexer index)) acc))]
-          [else (cons 'postfix-expr (reverse acc))])))
+          [else (reverse acc)])))
     ;; invocation : /"." (function-call | member | special-var)
     (define (invocation)
       (take '|.|)
@@ -501,8 +563,9 @@
         [(|{|) (define open (take '|{|))
                (list 'literal open (take '|}|))]
         [else (list 'literal (take-of literal-kinds))]))
-    ;; quantity : NUMBER unit? ; unit : IDENTIFIER | STRING
-    ;; (a name or a string after the number is its unit, never a rule's name; a keyword is no unit)
+    ;; quantity : NUMBER unit? ; unit : CALENDAR | STRING
+    ;; (a calendar word or a string after the number is its unit, never a rule's name; no other
+    ;; name is a unit)
     (define (quantity)
       (define number (take 'NUMBER))
       `(quantity ,number ,@(optional unit-kinds (lambda () (list 'unit (take-of unit-kinds))))))
@@ -511,14 +574,8 @@
 
 (module+ test
   (require rackunit (only-in "lexer.rkt" tokenize))
-  ;; tokens : string -> (listof Token)   a text's tokens, spaces and comments left out
-  (define (tokens text)
-    (define next (tokenize (open-input-string text)))
-    (let loop ([acc '()])
-      (define t (next))
-      (cond [(void? t) (reverse acc)]
-            [(memq (token-struct-type t) '(WS COMMENT)) (loop acc)]
-            [else (loop (cons t acc))])))
+  ;; tokens : string -> (listof Token)   a text's tokens
+  (define (tokens text) (tokenize text))
   (define (tree text) (let ([r (descend (tokens text))]) (if (refused? r) r (car r))))
   (define (in-group . rules) (string-append "group g(source s, target t) { " (apply string-append rules) " }"))
   ;; rules-of : string -> (listof Tree)   the rules of the one group of a map

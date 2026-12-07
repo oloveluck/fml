@@ -50,7 +50,7 @@
 (define good (qr '("gender" valueString . "female") '("born" valueDate . "1950-05-01")))
 (define unanswered (qr '("born" . #f)))                    ; the `check` of line 10 fails
 
-(define heavy '("fml/parser/parse.rkt" "fml/parser/grammar.rkt" "fml/check.rkt"
+(define heavy '("fml/parser/parse.rkt" "fml/parser/grammar.rkt" "fml/parser/lexer-rules.rkt" "br-parser-tools/lex.rkt" "fml/check.rkt"
                 "fhirpath/parser/parse.rkt" "fhir/terminology/service.rkt"))
 
 ;; built : -> (values structuremap result declared-at-load declared-after-a-run failure)
@@ -121,7 +121,9 @@
 
 (delete-directory/files dir)
 
-;; 6. parsing loads the hand-written parser alone
+;; 6. parsing loads the hand-written tokenizer and parser alone: a map read, one the parser
+;; refuses and one with text that is no token — and neither the published grammar nor the
+;; published token rules, nor brag's parser or the lexer generator they are built with
 (build! (collection-file-path "parser/parse.rkt" "fml"))
 (check-equal?
  (in-new-namespace
@@ -130,10 +132,12 @@
     (define ok? (dynamic-require 'fhir/result/result 'ok?))
     (define read (parse-fml body))
     (define refused (parse-fml (string-append body "}")))
-    (list (ok? read) (ok? refused)
-          (filter declared? '("fml/parser/grammar.rkt" "br-parser-tools/cfg-parser.rkt")))))
- (list #t #f '())
- "a map is parsed, and one refused, with the published grammar and brag's parser not loaded")
+    (define no-token (parse-fml (string-append body "^")))
+    (list (ok? read) (ok? refused) (ok? no-token)
+          (filter declared? '("fml/parser/grammar.rkt" "fml/parser/lexer-rules.rkt" "br-parser-tools/cfg-parser.rkt"
+                              "br-parser-tools/lex.rkt" "brag/support.rkt")))))
+ (list #t #f #f '())
+ "a map is read, one refused and one with text that is no token, with the published grammar and token rules, brag's parser and the lexer generator not loaded")
 
 ;; 4. positions survive a copy, over every corpus map
 (define corpus

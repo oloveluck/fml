@@ -1,0 +1,14 @@
+FHIRPath N1's grammar (vendored)
+================================
+fhirpath.g4 vendored verbatim (its CRLF line ends too) from:
+  url:      https://hl7.org/fhirpath/N1/fhirpath.g4
+  fetched:  2026-12-07
+  sha256:   cf2a7cf29475e29b1a9188fcabea77782db59c9309b200059b3ef3f781eaae13
+
+FHIRPath N1 (2.0.0, the Normative Release) is the FHIRPath that FHIR R5's mapping language cites,
+and the one this package's own grammar inlines. HL7's mapping.g4 (parser/mapping.g4, vendored;
+on the same day identical to https://hl7.org/fhir/R5/mapping.g4, sha256 495d21be…bea588) leaves
+FHIRPath as a stub ("fhirPath : literal // insert reference to FhirPath grammar here").
+tests/antlr-grammar.rkt puts this file's parser rules where the stub is, at test time, to ask
+ANTLR itself what the official grammars read (tests/antlr-test.rkt). Neither vendored file is
+edited.
