@@ -10,7 +10,10 @@
 ;;;   3. a rule that fails when the map runs is still named at its line — the positions are in the
 ;;;      module, they are not read from the text again;
 ;;;   4. over every corpus map: the positions taken from a parsed map, put onto a copy of it, are
-;;;      the positions of the parsed map, node for node.
+;;;      the positions of the parsed map, node for node;
+;;;   6. a program that PARSES a map — one that reads, one that is refused — loads the parser
+;;;      written by hand and nothing of the published grammar (parser/grammar.rkt) or of brag's
+;;;      parser: the grammar is the tests' (tests/descent-test.rkt holds the parser to it).
 
 (require rackunit racket/file racket/fasl racket/port racket/system
          (submod fhir/lang/kept testing)
@@ -117,6 +120,20 @@
  "{\"gender\":\"female\",\"resourceType\":\"Patient\"}")
 
 (delete-directory/files dir)
+
+;; 6. parsing loads the hand-written parser alone
+(build! (collection-file-path "parser/parse.rkt" "fml"))
+(check-equal?
+ (in-new-namespace
+  (lambda ()
+    (define parse-fml (dynamic-require 'fml/parser/parse 'parse-fml))
+    (define ok? (dynamic-require 'fhir/result/result 'ok?))
+    (define read (parse-fml body))
+    (define refused (parse-fml (string-append body "}")))
+    (list (ok? read) (ok? refused)
+          (filter declared? '("fml/parser/grammar.rkt" "br-parser-tools/cfg-parser.rkt")))))
+ (list #t #f '())
+ "a map is parsed, and one refused, with the published grammar and brag's parser not loaded")
 
 ;; 4. positions survive a copy, over every corpus map
 (define corpus

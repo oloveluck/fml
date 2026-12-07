@@ -1,25 +1,29 @@
 #lang racket/base
 
-;;; parse.rkt — the FML parse API: text -> (ok FmlMap) | (err …), via brag.
+;;; parse.rkt — the FML parse API: text -> (ok FmlMap) | (err …).
 ;;;
-;;; string -> tokens (lexer.rkt) -> brag datum (grammar.rkt, the official mapping.g4 ported with
-;;; the FHIRPath cascade inlined) -> the prefab FML AST. Embedded FHIRPath subtrees share the
-;;; fhirpath grammar's rule names, so fhirpath/parser/ast.rkt's `lower` turns them into REAL
-;;; FHIRPath ASTs at parse time — `fml-fhirpath` carries the AST, not text (transform.rkt evaluates
-;;; it directly; structuremap.rkt prints it back with fhirpath/print.rkt).
+;;; string -> tokens (lexer.rkt) -> tree (descent.rkt, the parser, written by hand) -> the prefab
+;;; FML AST (the lowering below). Embedded FHIRPath subtrees carry the fhirpath grammar's rule
+;;; names, so fhirpath/parser/ast.rkt's `lower` turns them into REAL FHIRPath ASTs at parse time —
+;;; `fml-fhirpath` carries the AST, not text (transform.rkt evaluates it directly; structuremap.rkt
+;;; prints it back with fhirpath/print.rkt).
+;;;
+;;; The brag grammar (grammar.rkt: the official mapping.g4 ported, the FHIRPath cascade inlined)
+;;; publishes what the parser reads. Nothing here loads it: it is loaded by the tests alone, which
+;;; hold the two to one answer (the `grammar-tree` submodule at the end is the published grammar's
+;;; side of that).
 
-(require racket/contract racket/match racket/string racket/list racket/lazy-require
+(require racket/contract racket/match racket/string racket/list
          "lexer.rkt"
          "ast.rkt"
+         "descent.rkt"
+         (only-in brag/support token-struct-type token-struct-val token-struct-skip?
+                  token-struct-line token-struct-column token-struct-offset token-struct-span)
          (only-in fhirpath/parser/ast lower)
          (only-in fhir/result/result ok err ok? err?)
          (only-in "../error.rkt" fml-error)
          (only-in fhirpath/print fhirpath->string)
-         (only-in fhir/diagnostic exn->diagnostic diagnostic->string attach-loc! loc diagnostic diagnostic? raise-diagnostic))
-
-;; brag's parser of the grammar is loaded when a text is first parsed: the checker asks this
-;; module for a map's notes, and a program that only validates a built map's results parses nothing
-(lazy-require ["grammar.rkt" ([parse g:parse])])
+         (only-in fhir/diagnostic exn->diagnostic refusal-diagnostic diagnostic->string attach-loc! loc diagnostic diagnostic? raise-diagnostic))
 
 (provide (contract-out
           ;; (ok fml-map) | (err fml-error) — a parse error carries its diagnostic (positions in `source`)
@@ -29,8 +33,7 @@
           [specification-notes (-> fml-map? (listof diagnostic?))]))
 
 ;; A map's text is parsed once for a source name: a program applies one map to many resources,
-;; and each use asked for the parse again (brag: 3.5 ms for a map of one rule, all but 0.1 ms of
-;; a transform asked through the workspace). The AST is immutable and its positions and notes
+;; and each use asked for the parse again. The AST is immutable and its positions and notes
 ;; are kept by its identity, so the same answer is given again. Emptied at `parsed-limit` texts
 ;; (an editor parses every keystroke's text); an error is not kept.
 (define parsed (make-hash))
@@ -47,42 +50,55 @@
         r)))
 
 ;; parse-fml/fresh : text source-name|#f -> (ok fml-map) | (err fml-error)
+;; Text that is no token (the lexer's diagnostic) and what the lowering refuses (`parse-error`)
+;; are raised; a map the parser refuses is answered with the token it refuses.
 (define (parse-fml/fresh src source)
-  (with-handlers ([exn:fail? (lambda (e)
-                               (define d (exn->diagnostic e 'fml #:source source))
-                               (err (fml-error 'parse (diagnostic->string d) d)))])
+  (with-handlers ([exn:fail? (lambda (e) (failure (exn->diagnostic e 'fml #:source source)))])
     ;; one character to a line end: a token's position counts `\r\n` as one (the port counts
     ;; lines), so the text a position names is read from the text with its line ends as `\n` — on
     ;; a file with Windows line ends every note quoted the text some lines up
     (define text (regexp-replace* #rx"\r\n" src "\n"))
-    (define-values (d locs) (syntax->datum/locs (g:parse (tokenize (open-input-string text)))))
-    (parameterize ([current-locs locs] [current-source source])
-      (define m (lower-doc d))
-      (hash-set! notes m (beyond-specification d text))
-      (ok m))))
+    (define toks (tokens-of text))
+    (define answer (descend toks))
+    (cond
+      [(refused? answer) (failure (refusal toks answer source))]
+      [else
+       (define d (car answer))
+       (parameterize ([current-locs (cdr answer)] [current-source source])
+         (define m (lower-doc d))
+         (hash-set! notes m (beyond-specification d text))
+         (ok m))])))
+
+;; tokens-of : text -> (listof Token)   the text's tokens, spaces and comments left out
+(define (tokens-of text)
+  (define next (tokenize (open-input-string text)))
+  (let loop ([acc '()])
+    (define t (next))
+    (cond [(void? t) (reverse acc)]
+          [(token-struct-skip? t) (loop acc)]
+          [else (loop (cons t acc))])))
+
+;; refusal : (listof Token) Refused source-name|#f -> diagnostic   "unexpected identifier `oops`"
+;; at the token that cannot stand where it does; "the map ends after `{`", at the last token,
+;; when the text ends where more is needed
+(define (refusal toks r source)
+  (define end? (= (refused-at r) (length toks)))
+  (define t (list-ref toks (if end? (sub1 (length toks)) (refused-at r))))
+  (define value (token-struct-val t))
+  (refusal-diagnostic 'fml (token-struct-type t)
+                      (if (or (string? value) (symbol? value)) value (format "~s" value))   ; true, @2020: as Racket writes them
+                      (loc source (token-struct-line t) (add1 (token-struct-column t)) (token-struct-offset t) (token-struct-span t))
+                      #:end? end? #:unit "map"))
+
+;; failure : diagnostic -> err   the error, its message the positioned one-liner
+(define (failure d) (err (fml-error 'parse (diagnostic->string d) d)))
 
 ;; ---- positions ------------------------------------------------------------------
-;; The brag tree keeps the tokens' positions; rules, sources and targets remember theirs
-;; (fhir/diagnostic attach-loc!, as FSH rules and CQL definitions do), so a check can point at them.
+;; The parser keeps where the trees of some rules stood (descent.rkt's `placed`); rules, sources
+;; and targets remember theirs (fhir/diagnostic attach-loc!, as FSH rules and CQL definitions do),
+;; so a check can point at them.
 (define current-locs (make-parameter (hasheq)))
 (define current-source (make-parameter #f))
-(define located-tags '(fgroup frule rule-source rule-target
-                       where-clause check-clause target-list-mode conceptmap metadata
-                       transform gcall rule-name structure))
-;; syntax->datum/locs : syntax -> (values datum (hasheq datum-node -> (list line col pos span)))
-(define (syntax->datum/locs stx)
-  (define locs (make-hasheq))
-  (define (walk s)
-    (define l (syntax->list s))
-    (cond [l (define d (map walk l))
-             (when (and (pair? d) (memq (car d) located-tags) (syntax-line s))
-               (hash-set! locs d (list (syntax-line s) (syntax-column s) (syntax-position s) (syntax-span s))))
-             d]
-          ;; a token's value, whole: a date literal is a struct, whose fields `syntax-e` would
-          ;; leave as syntax (`@2020-01-01` then printed, and evaluated, as a syntax object)
-          [else (syntax->datum s)]))
-  (define d (walk stx))
-  (values d locs))
 ;; loc-of : datum-node -> loc | #f   where a located node was parsed (1-based line and column)
 (define (loc-of d)
   (match (hash-ref (current-locs) d #f)
@@ -184,7 +200,7 @@
               [(char=? c #\)) (if (= depth 1) (= i (sub1 (string-length text))) (loop (add1 i) (sub1 depth) #f))]
               [else (loop (add1 i) depth #f)])]))))
 
-;; ---- helpers over brag datum trees ------------------------------------------
+;; ---- helpers over the parser's trees ----------------------------------------
 (define ((tagged? tag) x) (and (pair? x) (eq? (car x) tag)))
 (define (kids d tag) (filter (tagged? tag) (cdr d)))
 (define (kid d tag) (let ([k (kids d tag)]) (and (pair? k) (car k))))
@@ -401,7 +417,8 @@
 
 (module+ test
   (require (only-in fhir/diagnostic attached-loc loc-line loc-column loc-source diagnostic-loc diagnostic-severity diagnostic-message))
-  (require rackunit (only-in fhir/result/result ok-value)
+  (require rackunit (only-in fhir/result/result ok-value err-error)
+           (only-in "../error.rkt" fml-error-string)
            (only-in fhirpath/parser/ast fp-binop fp-invoke fp-lit))
   (define m (ok-value (parse-fml #<<EOF
 map "http://x" = "demo"
@@ -477,4 +494,85 @@ EOF
     (check-false (eq? (ok-value (parse-fml (string-append text "\n") #:source "once.map")) first))
     (check-equal? (length (specification-notes (ok-value (parse-fml text #:source "once.map")))) 1)
     (check-true (err? (parse-fml "map oops")))
-    (check-true (err? (parse-fml "map oops")))))
+    (check-true (err? (parse-fml "map oops"))))
+  ;; a map the parser refuses: the token that cannot stand where it does, in brag's words for it,
+  ;; at its place; where the map ends too soon, the last token
+  (define (refused-as text) (fml-error-string (err-error (parse-fml text #:source "x.map"))))
+  (check-equal? (refused-as "map oops") "x.map:1:5: fml parse error: unexpected identifier `oops`")
+  (check-equal? (refused-as "group g(source s) {\n  s where ; }") "x.map:2:11: fml parse error: unexpected `;`")
+  (check-equal? (refused-as "group g(source s) {\n  s -> t = 'a' true; }") "x.map:2:16: fml parse error: unexpected bool `#t`")
+  (check-equal? (refused-as "group g(source s) {\n  s -> t.a = 'a' 'b' 'c'; }") "x.map:2:22: fml parse error: unexpected string `c`")
+  (check-equal? (refused-as "group g(source s) {") "x.map:1:19: fml parse error: the map ends after `{`")
+  (check-equal? (refused-as "group g(source s) { s -> t = (5 in") "x.map:1:33: fml parse error: the map ends after `in`")
+  ;; text that is no token is the lexer's to say, before any token is refused
+  (check-regexp-match #rx"^x.map:1:10: fml lex error: unrecognized text" (refused-as "map oops ^"))
+  ;; a keyword is no unit: `5 in x` asks whether 5 is in x (it was the quantity `5 'in'` and a rule named x)
+  (check-match (fml-source-where (car (fml-rule-sources (car (fml-group-rules (car (fml-map-groups (ok-value (parse-fml "group g(source s) { s where 5 in x; }")))))))))
+               (fml-fhirpath (fp-binop 'in (fp-lit 5) (fp-invoke #f 'x)))))
+
+;; The published grammar's side, for tests/descent-test.rkt (which holds the parser to it): what
+;; the parser brag builds from grammar.rkt says of the same tokens, in the parser's own terms.
+;; This submodule is the only place grammar.rkt is required.
+(module+ grammar-tree
+  (require (prefix-in g: "grammar.rkt")
+           (only-in brag/support token)
+           (only-in fhir/diagnostic error-position))
+  (provide tokens-of brag-answer)
+  ;; token-thunk : (listof Token) -> (-> Token|void)   the tokens, one a call, as brag reads them
+  (define (token-thunk toks)
+    (lambda () (if (null? toks) (void) (begin0 (car toks) (set! toks (cdr toks))))))
+  ;; brag-reading : (listof Token) -> (cons Tree Places) | index   brag's tree of the tokens, or
+  ;; the token its parser stops on. It names a token: when the tokens run out, the last one.
+  ;; (The tokens' offsets must differ: the token is found by where the error says it is.)
+  (define (brag-reading toks)
+    (with-handlers ([exn:fail?
+                     (lambda (e)
+                       (define at (error-position e))
+                       (or (for/first ([t (in-list toks)] [k (in-naturals)] #:when (eqv? (token-struct-offset t) at)) k)
+                           (raise e)))])
+      (define-values (d places) (syntax->datum/places (g:parse (token-thunk toks))))
+      (cons d places)))
+  ;; brag-answer : (listof Token) [#:likely 'read|'refused] -> (cons Tree Places) | Refused
+  ;; The published grammar's answer: its tree, or the token it cannot take (the number of tokens
+  ;; when they run out).
+  ;; brag names the last token both for "this token cannot stand here" and for "more is needed
+  ;; after it". They are told apart exactly: with one more token put after the last, brag stops
+  ;; on the last again only when the last cannot stand — when more was needed it gets past it,
+  ;; and stops on the added token or reads on. `likely` only orders the two questions (the
+  ;; tokens as they are, and with one added), so that the likely answer takes one parse.
+  (define (brag-answer toks #:likely [likely 'read])
+    (define n (length toks))
+    (define (with-one-more)
+      (define at (if (zero? n) 1 (let ([z (list-ref toks (sub1 n))]) (+ (token-struct-offset z) (token-struct-span z) 1))))
+      (define stops (brag-reading (append toks (list (token '|;| ";" #:position at #:line 1 #:column 0 #:span 1)))))
+      (if (pair? stops) n stops))
+    (cond
+      [(eq? likely 'read)
+       (define as-they-are (brag-reading toks))
+       (cond [(pair? as-they-are) as-they-are]
+             [(< as-they-are (sub1 n)) (refused as-they-are)]
+             [(< (with-one-more) n) (refused as-they-are)]
+             [else (refused n)])]
+      [else
+       (define stops (with-one-more))
+       (cond [(< stops n) (refused stops)]
+             [else (define as-they-are (brag-reading toks))
+                   (cond [(pair? as-they-are) as-they-are]
+                         [(= as-they-are (sub1 n)) (refused n)]
+                         [else (error 'brag-answer "brag's parser stops at token ~a of ~a, and with one more added gets past them" as-they-are n)])])]))
+  ;; syntax->datum/places : syntax -> (values Tree Places)   brag's tree as the datum the lowering
+  ;; reads, and where each tree of a `placed` rule stood (the syntax object's line, column,
+  ;; position and span)
+  (define (syntax->datum/places stx)
+    (define places (make-hasheq))
+    (define (walk s)
+      (define l (syntax->list s))
+      (cond [l (define d (map walk l))
+               (when (and (pair? d) (memq (car d) placed) (syntax-line s))
+                 (hash-set! places d (list (syntax-line s) (syntax-column s) (syntax-position s) (syntax-span s))))
+               d]
+            ;; a token's value, whole: a date literal is a struct, whose fields `syntax-e` would
+            ;; leave as syntax
+            [else (syntax->datum s)]))
+    (define d (walk stx))
+    (values d places)))

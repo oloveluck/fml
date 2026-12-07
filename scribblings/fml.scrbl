@@ -844,7 +844,10 @@ one belongs to a map it never runs, and one to a run it expects to fail, as it d
 ships.}
 @item{The check finds nothing wrong in 55 of the 58. The other three have real mistakes: two use
 elements FHIR R5 dropped, one misspells a name.}
-@item{The 332 maps HL7 wrote to convert between FHIR R3 and R4 are all read and written back.}]
+@item{The 332 maps HL7 wrote to convert between FHIR R3 and R4 are all read and written back.}
+@item{The parser that reads a map is written by hand. The grammar is also kept as a port of HL7's
+published grammar file, and a test asks both about every one of those maps and about tens of
+thousands of short texts, right and wrong: they read the same thing, or refuse at the same word.}]
 
 The repository's @tt{TESTING.md} has the full table and names every difference. To run the tests
 yourself, install the family from source as the

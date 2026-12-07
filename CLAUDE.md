@@ -8,7 +8,9 @@ The CLI is `cli.rkt` (`raco fml`); the conformance runner(s) live in `tests/` be
 
 ## FML / StructureMap lang (`#lang fml`, `fml/`)
 The FHIR Mapping Language as a lang: `fml/parser/grammar.rkt` is a `#lang brag` port of the
-**official `hl7.org/fhir/R5/mapping.g4`** (vendored alongside as `fml/parser/mapping.g4`). Where the
+**official `hl7.org/fhir/R5/mapping.g4`** (vendored alongside as `fml/parser/mapping.g4`) — the
+PUBLISHED grammar; the parser that runs is `fml/parser/descent.rkt`, written by hand and held to
+it by test (since 2026-12-07: the last section of this file). Where the
 g4 stubs FHIRPath ("insert reference to FhirPath grammar here"), the repo's FHIRPath cascade is
 INLINED with the same rule names — so `fhirpath/parser/ast.rkt`'s `lower` turns embedded expressions
 into REAL FHIRPath ASTs at parse time (`fml-fhirpath` carries the AST; nothing re-parses at
@@ -88,7 +90,7 @@ floor 29: it was 30 until conditions were read by FHIRPath's singleton evaluatio
 2026-11-13 below); our StructureMap vs the reference's rule by rule, names/documentation/R4-isms normalised
 (21/31; the rest are stale conditions and the reference's synthetic variables).
 `check.rkt` (`raco fml check`, `check-map`, `check-map/examples`): rules, sources, targets and groups
-remember their positions (parse.rkt keeps brag's syntax, `syntax->datum/locs`, `attach-loc!`); the
+remember their positions (the parser keeps where each stood, `attach-loc!`); the
 check reports what the two StructureDefinitions decide — an element the type lacks (choice bases
 through the schema's `choice-base`, a `raw` leaf is a string), a value whose type cannot go into the
 element, a group call's arity or an unknown group, a required target element never assigned (warning,
@@ -477,7 +479,7 @@ through the workspace's `artifacts` (which fhir-api's `transform` checks a map w
 (operations.rkt, as support.rkt does): in an R4 process it loaded R5 beside R4, a quarter of a
 second of its first transform. Every corpus floor unchanged; tests 343 -> 350. Not done: a
 descent reader for the mapping language (loading brag's tables is 0.3 s of a process's first
-map).
+map). (Done on 2026-12-07, as the parser itself: the last section.)
 
 **A built module keeps the map, its places and the StructureMap** (2026-11-29; the main repo's
 CLAUDE.md, "Modules that keep what their build computed", second part). A `#lang fml` module kept
@@ -499,7 +501,8 @@ require one map, the grammar's parser, FHIRPath's reader, the terminology servic
   (`translate` through a ConceptMap that is no block of the map, `memberOf()`, `%terminologies`)
   and `racket/random` (`uuid()`: it brings the foreign-function library, 170 files); in
   structuremap.rkt FHIRPath's reader (only `structuremap->fml` reads expression TEXT); in
-  parser/parse.rkt brag's parser of the grammar (at the first text parsed); in check.rkt the
+  parser/parse.rkt brag's parser of the grammar (at the first text parsed; since 2026-12-07
+  never: the parser is written by hand); in check.rkt the
   parser's `specification-notes` (asked when a map is checked, not when a result is validated).
 `tests/kept-module-test.rkt`: a built module loads, and runs a transform, with none of the
 mapping-language parser, its grammar, the checker, FHIRPath's reader or the terminology service
@@ -588,3 +591,80 @@ held to an expectation); `run-tutorial` is this engine asked and judged by it. T
 client the tutorial was 5 of 37: the workspace hub had pinned step 1's `TLeft`/`TRight` (the
 foundation's registry; fixed there — a logical model's type is never pinned). Natively 37 of 37
 before and after; fhircraft's mapper: 11 of 37. Every corpus floor unchanged; tests 493.
+
+**The parser that runs is written by hand; the brag grammar publishes what it reads** (2026-12-07).
+The owner, of sql-on-fhir and then of every language: "I want the actual parse to be based on the
+hand written one for performance. Antlr and brag are means as ways to publish the grammar and
+should be shown as equivalent to the faster parser". This language had no hand-written reader at
+all: brag read every map (290 ms for the 58 corpus maps, 5 ms a map) and made every error.
+- **`parser/descent.rkt`** (`descend : tokens -> (cons Tree Places) | Refused`) is the parser:
+  recursive descent, a function to a rule, each headed by the rule as grammar.rkt writes it. Its
+  Tree is brag's datum (rule names as heads, cut tokens out, groups and `@` rules spliced), so
+  parse.rkt's lowering, `specification-notes` and fhirpath's `lower` read it unchanged; its Places
+  are where the trees of the `placed` rules stood (frule, rule-source, rule-target, where-clause …:
+  line, column, position, span, cut tokens included), which is what `attach-loc!`, the notes'
+  quoted text, fml/located and the rule-positioned errors live on. One token chooses nearly
+  everywhere; three places look further (a function's `(`, a concept map mapping's `:`, the `:`
+  after a target that makes the short form) and none goes back. A Refused is the index of the
+  first token no map could hold there, the number of tokens when the map ends too soon.
+- **`parser/parse.rkt`** tokenizes, descends, lowers. A refusal becomes the diagnostic through the
+  foundation's `refusal-diagnostic` (`refusal`): the words brag's error was turned into, at the
+  same place. No module requires grammar.rkt but parse.rkt's `grammar-tree` submodule, which is
+  the tests' (`brag-answer`: the published grammar's answer in the parser's terms — its tree and
+  places, or the token it refuses; brag names the last token both when it cannot stand and when
+  more is needed, told apart by one more token put after it).
+- **A number's unit is a name or a string, never a keyword** (grammar.rkt: `unit : IDENTIFIER |
+  STRING`; it was `identifier | STRING`). fhirpath.g4's unit is the calendar words or a string; the
+  port let any name be one, the keywords that are names among them, so a number before `as`, `in`,
+  `is`, `check`, `first`, `share`, `div` … read two ways, and brag's choice between the readings
+  followed no rule of the grammar (it is whichever of its parallel attempts finishes first:
+  `5 div -2` was the division, `5 in -2` the quantity `5 'in'` minus 2). The same change as in
+  fhirpath, the same day. BEHAVIOUR — the texts read differently, all with a number directly
+  before a keyword or a `backticked` name:
+  `where 5 in x;` asks whether 5 is in x (it was the quantity `5 'in'` and a rule named `x`;
+  likewise `contains`, `div`, `mod`, `is`); `= 5 as v;` is the value 5 named v (it was `5 'as'`
+  and a rule named `v`); `where 5 check x;` checks x; `= 5 first;`, `= 5 last`, `= 5 single`,
+  `= 5 share` are list modes (they were units); `= 5 type;` is 5 in a rule named `type`;
+  `5 in -2` is `5 in (-2)`; and a keyword or backticked name that could only be a unit is refused
+  (`(5 in)`, `= 5 where;`, ``5 `mg` ``): a unit that is no plain name is written as a string,
+  `5 'in'`. No corpus map, guide example, printed map or inter-version map holds one.
+- **Two forms still read two ways, one reading taken**: a number and the NAME or 'string' after it
+  are a quantity with its unit (`= 5 days;`, `= 5 'kg';`), not the number and the rule's name;
+  `share` and the name after it are the rule shared with, not the rule's own name. That is what an
+  optional part means in the official grammars' own tool (taken when it can be), it loses no map
+  (whatever the other reading reads, this one reads), and brag's parser answers the same on every
+  such text of the test.
+- **Messages**: the same words at the same place for a token that cannot stand (`unexpected
+  identifier `oops``, `unexpected `;``). Where the map ends too soon it is now said so, at the
+  last token as before: `the map ends after `{`` (it was `unexpected `{``: brag names the last
+  token for both, and this language never asked which). Over the 58 corpus maps and 696 copies
+  with one token changed or cut short: 126 read as before, 131 of the 628 errors changed to "the
+  map ends after …", every place the same, and one message quotes a text with a `"` in it as
+  written (brag's had Racket's backslashes).
+- **Held** (`tests/descent-test.rkt`, 61 s): the parser brag builds from grammar.rkt gives the
+  same tree with the same places, or refuses at the same token, for the 58 corpus maps (1,135
+  placed rules), the guide's maps, the 58 as `fml/print` writes them, the 332 inter-version maps
+  where `FML_INTERVERSION` names them (run here), 900 generated maps over every form of the
+  grammar (664 read, 236 refused), 580 corpus maps with one token removed, doubled, swapped or
+  replaced (528 refused, 52 still maps), EVERY sequence of up to two tokens of the 81 kinds after
+  twelve beginnings (38,845 asked of both; with `FML_DESCENT_DEPTH=3`, run once: 913,007, in
+  twenty minutes), and 2,586 maps ending after a number or `share`. `tests/kept-module-test.rkt`:
+  a program that parses a map, and one whose map is refused, has declared neither grammar.rkt
+  nor brag's parser. Two slips planted in
+  descent.rkt, one at a time: a target's alias and list mode read in the other order (6 of the 8
+  groups fail: 2 corpus maps, 2 printed, 48 generated, 9 changed, 4 short sequences, 117 after a
+  number); a where-clause placed from the token after `where` (7 fail: 31 corpus maps, 4 of the
+  guide's, 252 generated, 24 changed, 1,311 after a number).
+- **Measured** (one machine, the two alternated, the least of seven): the 58 corpus maps, text to
+  AST, 290 -> 19 ms, of which the lexer is 16 (tokens to tree: 269 ms by brag, 1.2 by hand); a
+  process's first map, once fml/parser/parse is loaded (245 ms either way), 78-109 -> 0.3-0.6 ms
+  and one with a syntax error 82-104 -> 0.3-0.5 ms (loading brag's grammar was most of it);
+  `raco fml --tck` 2.6 -> 1.0 s.
+- **Found on the way**: `where 5 in list;` has been a quantity and a rule's name since the
+  cascade was inlined, and no test said so. Tried first and taken out: a parser that went back
+  at the two-way forms to imitate brag's choices (it gave brag's reading on 258 of 355 two-way
+  texts; there is no rule to imitate).
+- Left: the lexer is now five sixths of a parse (2.9 µs a token: a `with-handlers` and a rebuilt
+  token for each); `brag-lib` stays a dependency (the token struct, and grammar.rkt for the tests).
+Every corpus floor unchanged (6/6 + 15/15, 43/43, 17/17, 37/37 both ways, 29/37, 58/58, 21/31,
+55/58, 58/58 + 25/25); tests 493 -> 541; `raco test .` 46 -> 93 s (the new test is 61 of them).

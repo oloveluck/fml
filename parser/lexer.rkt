@@ -1,6 +1,7 @@
 #lang racket/base
 
-;;; lexer.rkt — FML source text -> the token stream brag consumes.
+;;; lexer.rkt — FML source text -> its tokens (brag's token structs, which the parser reads and
+;;; the published grammar's parser reads too).
 ;;;
 ;;; Forked from fhirpath/parser/lexer.rkt (FML embeds full FHIRPath expressions — the official
 ;;; mapping.g4 says "insert reference to FhirPath grammar here") and extended with the FML surface:
@@ -93,9 +94,9 @@
    [(:or "." "[" "]" "(" ")" "," ";" ":" "{" "}" "|" "&" "+" "-" "*" "/" "=" "<" ">" "~")
     (token lexeme lexeme)]))
 
-;; positioned : lexer-srcloc result -> token   the token with its line/column/position/span, so brag
-;; reports parse errors there (token accessors downstream are unchanged); unmatched text is a
-;; positioned LEX diagnostic (fhir/diagnostic)
+;; positioned : lexer-srcloc result -> token   the token with its line/column/position/span, so a
+;; refusal is said there and a rule knows where it stood; unmatched text is a positioned LEX
+;; diagnostic (fhir/diagnostic)
 (define (positioned t)
   (cond [(srcloc-token? t)
          (define tok (srcloc-token-token t))

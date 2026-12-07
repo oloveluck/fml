@@ -1,7 +1,11 @@
 #lang brag
 
-;; FHIR Mapping Language grammar: the language the specification defines — its text
+;; FHIR Mapping Language grammar, PUBLISHED: the language the specification defines — its text
 ;; (hl7.org/fhir/mapping-language.html) and its formal grammar (mapping.g4, vendored alongside).
+;; This is not the parser that runs. descent.rkt, written by hand, is; brag's parser of this
+;; grammar is built by the tests alone, which hold the two to one answer for every text they try
+;; (tests/descent-test.rkt: the same tree and places, or a refusal at the same token). A change
+;; to the language is made in both, and the test fails until they agree.
 ;; Where the g4 leaves FHIRPath as a stub ("fhirPath : literal // insert reference to FhirPath
 ;; grammar here") we INLINE the repo's FHIRPath cascade (fhirpath/parser/grammar.rkt, same rule
 ;; names, so fhirpath's `lower` applies to the subtrees unchanged).
@@ -130,7 +134,10 @@ identifier          : IDENTIFIER | BDELIM | "as" | "is" | "in" | "contains" | "w
 ;; the FML dialect also admits "double-quoted" strings inside expressions (qr2cda-eval's iif)
 literal             : quantity | STRING | DELIM | BOOL | DATE | DATETIME | TIME | "{" "}"
 quantity            : NUMBER unit?
-unit                : identifier | STRING
+;; fhirpath.g4's unit is dateTimePrecision | pluralDateTimePrecision | STRING: the calendar words
+;; are IDENTIFIER tokens here, and a unit is never one of the keywords that are names too — `5 in
+;; x` is a membership test, `= 5 as v` an alias, `= 5 first` a list mode, and nothing else
+unit                : IDENTIFIER | STRING
 
 implies-op          : "implies"
 and-op              : "and"
