@@ -54,7 +54,8 @@
 ;; and FHIRPath's memberOf() and %terminologies; a map that asks neither never loads it (it is a
 ;; third of what loading the engine took). Likewise the system's random bytes, which only `uuid()`
 ;; asks for (racket/random brings the foreign-function library: 170 files).
-(lazy-require [fhir/terminology/operations (current-terminology-resolver)]
+(lazy-require [fml/ir (ir-run-map)]
+              [fhir/terminology/operations (current-terminology-resolver)]
               [fhir/terminology/service (translate/json make-terminology/resolver)]
               [racket/random (crypto-random-bytes)])
 
@@ -96,7 +97,11 @@
 ;; ---- maps by canonical ---------------------------------------------------------
 (define registered (make-hash))
 (define (register-structure-map! m)
-  (when (string? (fml-map-url m)) (hash-set! registered (fml-map-url m) m)))
+  (when (string? (fml-map-url m)) (hash-set! registered (fml-map-url m) m) (set! registrations (add1 registrations))))
+;; fml-registrations : -> Natural   how many maps were registered so far (what a kept run of a map
+;; compares, to know its imports resolve as before: fml/ir)
+(define registrations 0)
+(define (fml-registrations) registrations)
 (define (registered-structure-maps) (sort (hash-keys registered) string<?))
 (define converted (make-weak-hasheq))           ; a StructureMap jsexpr -> its AST, once
 (define (resolve-structure-map url)
@@ -312,6 +317,10 @@
 
 ;; ---- entry ------------------------------------------------------------------
 (define (run-map m src)
+  (if ir-engine? (ir-run-map m src) (engine-run-map m src)))
+;; ir-engine? : FML_ENGINE=ir runs maps through the Core IR (fml/ir.rkt); this engine is the default
+(define ir-engine? (equal? (getenv "FML_ENGINE") "ir"))
+(define (engine-run-map m src)
   (define maps (map-imports m))
   (define c (ctx m (for/fold ([h (hash)]) ([im (in-list (reverse maps))]) ; the map's own names win
                      (for/fold ([h h]) ([(k v) (in-hash (uses-types im))]) (hash-set h k v)))
@@ -1146,6 +1155,23 @@
                         ([p (in-list (fml-group-params g))] [v (in-list args)])
                 (bind s (fml-param-name p) v)))
   (run-group c g sc*))
+
+;; ---- what the Core IR's back ends share with this engine (fml/ir) -------------------------------
+;; The map-program back ends (fml/ir/*) run the same leaf operations as this engine: its context and
+;; scope, its slots' type and coercion rules, its transforms, its errors and its records. They are
+;; provided here, uncontracted (a contract on a procedure asked per element is what the IR's modules
+;; avoid), and nothing about them changes for this engine.
+(module+ internal
+  (provide (struct-out ctx) (struct-out scope) (struct-out tslot) (struct-out transform)
+           bind lookup source-key unbound
+           map-imports constant-values check-source-type! target-type-of bind-params
+           find-group all-groups type-sym of-type? types-group primitive-types-group
+           choice-field type-name-of narrowed as-hash as-list finalize
+           coerce coerce/checked check-primitive-target! value-type transform-value transform-ref
+           share-key rule-label source-text check-cardinality! in-list-mode rule-targets*
+           run-error rule-error note-empty! fp-items fp-true? fp-scalar
+           free-names extern-names rewrite-vars strip-value-steps asks-terminology?
+           item->jsexpr value->jsexpr path-steps fml-registrations engine-run-map))
 
 (module+ test
   (require rackunit racket/file

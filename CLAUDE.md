@@ -775,3 +775,48 @@ of a parse, is done by hand.
   token ANTLR stops at (DELIM, a keyword as a name, an operator in an open expression …), not
   each tied to a class; the brag grammar stays a `#lang brag` module, so brag-lib stays a
   dependency (tests only).
+
+**The mapping language through the Core IR** (2026-12-11; the fhir repository's `docs/core-ir.md`,
+phase 4; `EXPERIMENTS.md` has the profile and the measurements). Opt-in: `FML_ENGINE=ir` sends
+`run-map` there; the default is still this engine (`engine-run-map`, the old body).
+- **Measured first**: on small maps a run's fixed cost (imports resolved, every `uses` registered
+  again at EVERY run: 63% of the tutorial's samples); on a map of filters FHIRPath (69%, a third of
+  it `fp-items`' own wrapping); on a map that builds a list, the target (60-66%, quadratic: the
+  immutable target is rebuilt at every write, qr2obs 0.75 ms at 50 items, 24 ms at 800).
+- **What was built**: `fhir/fhir/ir/map.rkt` (the foundation: a map-program's body as data —
+  groups, rules, sources, targets, calls by index, constants, FHIRPath sites with the names bound
+  where they stand, origins and Locs — and `verify-map`); `ir/lower.rkt` (the AST to it, what the
+  engine resolves per run resolved once); `ir/runtime.rkt` (the target built BY MUTATION behind a
+  Place, read as the immutable value the engine holds; a site's ready forms kept per site; errors at
+  the rule's place); `ir/tree.rkt` (the reference) and `ir/closure.rkt` (staged; `FML_IR=tree`
+  picks the tree); `ir.rkt` (a map prepared once — lowered, verified with each site by FHIRPath's
+  verifier, compiled — and kept while the type registry, the registered maps and resources, and
+  each unregistered `uses`'s definition are what they were). transform.rkt gained an `internal`
+  submodule (its context, slots, transforms, errors and records, uncontracted, for the back ends)
+  and `fml-registrations` (a count the preparation compares). The transforms stay the engine's
+  table: a map-program names one, the back ends call it.
+- **Held**: `tests/ir-test.rkt` (in `raco test`): the corpus (tutorial, matchbox, HL7's
+  structure-mapping maps over their sources), each source changed in one way, and 1,499 generated
+  maps (`tests/ir-generate.rkt`: every list mode, cardinality, default, where/check/log, every
+  transform and one that is none, shares, `types` groups, `extends`, calls right and wrong, nested
+  rules, constants, an embedded concept map; logical-model and FHIR worlds; shrinking by lines and
+  by the source's elements) — 3,800 cases on four arms (engine, tree, closure, closure+passes),
+  the whole outcome compared (result or error with message, kind and place; empty-target records;
+  log; what the run read of the lazy source), every program verified: 0 differ. One-off: about
+  22,000 generated maps over sixteen seeds (three in five end in a rule's error, compared whole),
+  0 differ (it found one: `ir-run-map`'s range contract refused
+  a non-object result the engine's `run-map` contract words otherwise); fhir-examples' reference
+  pairs (the tutorial's 887, matchbox's 667, HL7's tests' 199) through the same harness, 0 differ,
+  and `map-reference.rkt ours` answers identical under both engines (also as R4). `raco fml --tck`
+  the same under both engines and both back ends (every floor); `raco test -p fml` 611 under both;
+  fsh 985 under both; fhir-examples' map-reference, intake-maps, intake-pipeline,
+  family-versions, screening and pipeline tests under both. Mutation analysis was not done (the
+  owner stopped it).
+- **Measured** (`tests/ir-bench.rkt`, least of 25 rounds, five alternations, a shared machine):
+  the tutorial 25 -> 19 µs a case, matchbox 33.5 -> 25 µs, qr2patient at 600 items 1.52 -> 1.11 ms,
+  qr2obs at 600 items 15.4 -> 4.25 ms, pat2pat 12.8 -> 4.26 ms (linear now). FHIRPath's passes
+  inside a map: level. Slower: a process alternating maps whose `uses` re-register a type of one
+  name prepares again at each change (~20 µs more than the engine's prologue).
+- **Not built**: map-level passes (none measured to pay: a rule skipped for a source Need would
+  read what the source path reads); the transforms as IR catalogue operations; sites typed by their
+  source's type (FHIRPath's entry types them at run time, as for the engine).

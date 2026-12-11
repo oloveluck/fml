@@ -9,4 +9,4 @@
 (define build-deps '("rackunit-lib" "scribble-lib" "racket-doc"))
 (define scribblings '(("scribblings/fml.scrbl" ())))
 (define raco-commands '(("fml" (submod fml/cli main) "compile FML to a StructureMap; transform a resource; run the mapping corpora" #f)))
-(define test-omit-paths '("tests/vendor" "scribblings"))
+(define test-omit-paths '("tests/vendor" "scribblings" "tests/ir-bench.rkt"))
