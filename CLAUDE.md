@@ -777,8 +777,9 @@ of a parse, is done by hand.
   dependency (tests only).
 
 **The mapping language through the Core IR** (2026-12-11; the fhir repository's `docs/core-ir.md`,
-phase 4; `EXPERIMENTS.md` has the profile and the measurements). Opt-in: `FML_ENGINE=ir` sends
-`run-map` there; the default is still this engine (`engine-run-map`, the old body).
+phase 4; `EXPERIMENTS.md` has the profile and the measurements). Opt-in when built (`FML_ENGINE=ir`
+sends `run-map` there; `engine-run-map` is the engine, the old body); the default behind a tier
+since 2026-12-12 (the next section).
 - **Measured first**: on small maps a run's fixed cost (imports resolved, every `uses` registered
   again at EVERY run: 63% of the tutorial's samples); on a map of filters FHIRPath (69%, a third of
   it `fp-items`' own wrapping); on a map that builds a list, the target (60-66%, quadratic: the
@@ -820,3 +821,39 @@ phase 4; `EXPERIMENTS.md` has the profile and the measurements). Opt-in: `FML_EN
 - **Not built**: map-level passes (none measured to pay: a rule skipped for a source Need would
   read what the source path reads); the transforms as IR catalogue operations; sites typed by their
   source's type (FHIRPath's entry types them at run time, as for the engine).
+
+**The map-program is the default, once a map has earned it** (2026-12-12; the owner: "Now make the
+views and maps IR routes the default"; EXPERIMENTS.md, "The default, behind a tier").
+`current-map-engine` (transform.rkt) is `'tiered` unless `FML_ENGINE` names `engine` (this
+module's own, the reference) or `ir` (the map-program from a map's first run).
+- **Measured first**: flipped outright, the route loses where a map is prepared and not run
+  enough to earn it — the tutorial, whose steps each define `TLeft` anew, so every preparation is
+  thrown away by the next step's (63 -> 101 µs a case), and any short process (`raco fml --tck`
+  885 -> 988 ms, one `--transform` 599 -> 724 ms: its modules and FHIRPath's IR are 60 to 100 ms to
+  load).
+- **The rule** (`tiered-run-map`, `visits`, `spent`, `current-map-compile-after`): a map is run by
+  the engine until its runs IN THIS WORLD have visited 1,000 rules and rule bodies
+  (`FML_COMPILE_AFTER`), by the map-program from then on. The count is kept by the map's identity
+  (`parse-fml` answers one map per text) with the type registry's generation as it was when the
+  map's last run ended; when the registry has moved since, the count starts again, because a
+  preparation holds only while the registry is what it was. Registering an equal definition again
+  does not move it (a map over logical models run again and again is prepared); another step's
+  `TLeft` does (the tutorial stays the engine's and prepares nothing). A run that raises is not
+  counted. The first run of a map is always the engine's, whatever its size.
+- **Held**: the harness's arm `tiered` (tests/ir-harness.rkt: `tiered-run-map` with a budget of
+  one rule, each case run twice on fresh sources, the two outcomes one and compared whole with the
+  engine's): 2,304 corpus cases and 1,499 generated maps on five arms, 0 differ. `raco test -p fml`
+  615 under the default, `FML_ENGINE=engine`, `=ir` and `FML_COMPILE_AFTER=0`; `raco fml --tck`
+  every floor, the same output with the budget 0; fsh 985; fhir-mcp 1,545, fhir-api 488 and
+  fhir-examples 5,209 under the default and with the budget 0. The standalone `fml` built and run
+  with the sources hidden answers the same on both sides of the switch.
+- **Measured** (one machine; the family of 2026-12-09 / the engine today / the default / the
+  route at once): matchbox's maps 67.4 / 63.7 / 44.6 / 45.5 µs a case; a response of 600 items to a
+  Patient 2.31 / 1.80 / 1.21 / 1.18 ms; to an Observation of 600 components 23.2 / 26.0 / 6.4 /
+  5.5 ms; a Patient of 200 names and telecoms 19.8 / 23.5 / 6.5 / 6.1 ms; the tutorial 65.9 / 63.1 /
+  63.6 / 100.8 µs a case. The tier's own bookkeeping: 0.7 µs a run. Whole commands, CPU, the least
+  of fifteen (default / engine / at once): `raco fml --tck` 895 / 885 / 988 ms; one `--transform`
+  604 / 599 / 724 ms.
+- The harness's arm calls `tiered-run-map` from the `internal` submodule: `run-map`'s contract
+  refuses a result that is no object, which a generated map can make and the engine's uncontracted
+  entry answers.

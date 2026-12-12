@@ -19,6 +19,10 @@
 ;;;   'tree            the map-program's reference back end, its sites on FHIRPath's ir-tree, no passes
 ;;;   'closure         the staged back end, its sites on FHIRPath's evaluator in force, no passes
 ;;;   'closure+passes  the staged back end with FHIRPath's passes in force
+;;;   'tiered          what `run-map` does by default (`tiered-run-map`), with a budget of one rule: asked
+;;;                    twice of fresh sources, the first run the engine's (unless an earlier case
+;;;                    has already spent the map's budget), the second the map-program's; the two
+;;;                    outcomes must be one, and that one is compared with the engine's
 ;;; A MapCase is (mcase name map sds source): a parsed map, the resources its run sees as the data
 ;;; source (logical models), and the source as JSON.
 
@@ -26,8 +30,8 @@
          (only-in fhir/r5/schemas)
          fml/parser/ast
          (only-in fml/parser/parse parse-fml)
-         (only-in fml/transform uses-types current-empty-targets current-fml-log)
-         (only-in (submod fml/transform internal) engine-run-map)
+         (only-in fml/transform uses-types current-empty-targets current-fml-log current-map-compile-after)
+         (only-in (submod fml/transform internal) engine-run-map tiered-run-map)
          (only-in fml/ir ir-run-map current-map-arm map-program-of map-problems)
          (only-in fhirpath/ir/optimize current-ir-passes)
          (only-in fhir/data-source current-data-source resources->data-source)
@@ -41,7 +45,7 @@
 (provide (struct-out mcase) arms run-arm map-report corpus-cases changed-cases source-changes parse-map! map-targets)
 
 (struct mcase (name map sds source) #:transparent)
-(define arms '(engine tree closure closure+passes))
+(define arms '(engine tree closure closure+passes tiered))
 
 ;; parse-map! : String [source-name] -> fml-map   (raises when it does not parse)
 (define (parse-map! text [source #f])
@@ -71,10 +75,18 @@
     [(engine) engine-run-map]
     [(tree) (lambda (m n) (parameterize ([current-map-arm 'tree] [current-ir-passes '()]) (ir-run-map m n)))]
     [(closure) (lambda (m n) (parameterize ([current-map-arm 'closure] [current-ir-passes '()]) (ir-run-map m n)))]
-    [(closure+passes) (lambda (m n) (parameterize ([current-map-arm 'closure]) (ir-run-map m n)))]))
+    [(closure+passes) (lambda (m n) (parameterize ([current-map-arm 'closure]) (ir-run-map m n)))]
+    [(tiered) (lambda (m n) (parameterize ([current-map-compile-after 1]) (tiered-run-map m n)))]))
 
-;; run-arm : Arm MapCase -> Outcome
+;; run-arm : Arm MapCase -> Outcome   (the tiered arm: both sides of its switch, which must agree)
 (define (run-arm arm c)
+  (cond [(eq? arm 'tiered)
+         (define first (run-once arm c))
+         (define second (run-once arm c))
+         (if (equal? first second) first (list 'the-tier-disagrees-with-itself first second))]
+        [else (run-once arm c)]))
+;; run-once : Arm MapCase -> Outcome
+(define (run-once arm c)
   (define m (mcase-map c))
   (define empties (make-hasheq))
   (define log '())

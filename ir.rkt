@@ -2,7 +2,8 @@
 
 ;;; ir.rkt — a map run through the Core IR (fhir/ir; docs/core-ir.md phase 4).
 ;;;
-;;; transform.rkt's `run-map` comes here when FML_ENGINE=ir (its default is still its own engine).
+;;; transform.rkt's `run-map` comes here once a map's runs by its own engine have visited a thousand
+;;; rules (`current-map-engine` 'tiered, the default), or from a map's first run (FML_ENGINE=ir).
 ;;; A map is PREPARED once (`prepared-of`): its imports resolved and its `uses` registered as the
 ;;; engine does at every run, lowered to a map-program (ir/lower.rkt), verified (fhir/ir/map's
 ;;; `verify-map`, each FHIRPath site with FHIRPath's own verifier), and compiled by the back end in

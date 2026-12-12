@@ -8,10 +8,12 @@
 ;;; again and again: the same map, the run's own preparation reused, as a program that maps resource
 ;;; after resource has it). Arms: engine, tree, closure (FHIRPath without its passes),
 ;;; closure+passes (FHIRPath's passes in force), tree/default (the tree with its sites on FHIRPath's
-;;; evaluator in force: what staging alone buys, beside closure+passes).
+;;; evaluator in force: what staging alone buys, beside closure+passes), tiered (`run-map` as a
+;;; program has it by default: the engine for a map's first thousand rules, then the map-program).
 
 (require racket/list racket/format racket/system racket/port
          (only-in (submod "../transform.rkt" internal) engine-run-map)
+         (only-in "../transform.rkt" run-map current-map-engine)
          (only-in "../ir.rkt" ir-run-map current-map-arm)
          (only-in fhirpath/ir/optimize current-ir-passes)
          "ir-workloads.rkt")
@@ -31,6 +33,7 @@
 (define (runner arm)
   (case arm
     [(engine) engine-run-map]
+    [(tiered) (lambda (m n) (parameterize ([current-map-engine 'tiered]) (run-map m n)))]
     [(tree) (lambda (m n) (parameterize ([current-map-arm 'tree] [current-ir-passes '()]) (ir-run-map m n)))]
     [(tree/default) (lambda (m n) (parameterize ([current-map-arm 'tree/default]) (ir-run-map m n)))]
     [(closure) (lambda (m n) (parameterize ([current-map-arm 'closure] [current-ir-passes '()]) (ir-run-map m n)))]

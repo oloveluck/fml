@@ -33,6 +33,7 @@
          "schema.rkt"
          (only-in fhir/model/schema type-schema-parent resource-parent?)
          (only-in fhir/model/registry type-registered? type-schema-of)
+         (only-in (submod fhir/model/registry unchecked) type-registry-generation)
          (only-in fhirpath/types fhir-ancestors)
          (only-in fhir/sd/logical register-structure-definition! resolve-structure-definition/data)
          (only-in fhir/sd/sd-index resolve-canonical-raw)
@@ -62,6 +63,9 @@
 (provide (contract-out
           ;; run-map : parsed map × typed source resource -> the target resource jsexpr
           [run-map (-> fml-map? fhir? hash?)]
+          ;; what runs a map (below, "entry"), and the work a map does before it is prepared
+          [current-map-engine (parameter/c (or/c 'tiered 'engine 'ir))]
+          [current-map-compile-after (parameter/c exact-nonnegative-integer?)]
           ;; the functions a FHIRPath tree calls that the FHIRPath engine does not have
           [unknown-functions (-> any/c (listof string?))]
           ;; where a rule's `log(…)` goes: a procedure of the message (nowhere by default)
@@ -316,10 +320,55 @@
                 (and (type-registered? (string->symbol name)) (string->symbol name)))))
 
 ;; ---- entry ------------------------------------------------------------------
+;; current-map-engine : (parameter 'tiered | 'engine | 'ir)   what runs a map:
+;;   'engine  this module's engine: the reference the other route is held to (FML_ENGINE=engine)
+;;   'ir      the map prepared as a map-program of the Core IR and run by its back end (fml/ir.rkt),
+;;            from its first run (FML_ENGINE=ir)
+;;   'tiered  (the default) the engine until the map has earned its preparation, the IR from then on
+;; Both routes answer the same result, raise the same error at the same rule, and read the same of
+;; the source (tests/ir-test.rkt), so nothing a caller sees depends on where the switch falls.
+(define current-map-engine
+  (make-parameter (let ([v (getenv "FML_ENGINE")])
+                    (cond [(equal? v "ir") 'ir] [(equal? v "engine") 'engine] [else 'tiered]))))
+;; current-map-compile-after : (parameter Natural)   the rules a map's runs by the engine visit
+;; before it is prepared (FML_COMPILE_AFTER). Preparing a map (lowering, verifying, staging) costs
+;; what some tens of rules cost to run, and a map run once or twice never earns it back.
+(define current-map-compile-after
+  (make-parameter (let ([n (let ([v (getenv "FML_COMPILE_AFTER")]) (and v (string->number v)))])
+                    (if (exact-nonnegative-integer? n) n 1000))))
+
 (define (run-map m src)
-  (if ir-engine? (ir-run-map m src) (engine-run-map m src)))
-;; ir-engine? : FML_ENGINE=ir runs maps through the Core IR (fml/ir.rkt); this engine is the default
-(define ir-engine? (equal? (getenv "FML_ENGINE") "ir"))
+  (case (current-map-engine)
+    [(engine) (engine-run-map m src)]
+    [(ir) (ir-run-map m src)]
+    [else (tiered-run-map m src)]))
+
+;; visits : the rules and rule bodies the engine has run in this process: a count of WORK, the same
+;; from run to run (a clock would not be)
+(define visits 0)
+;; A Spent is (mcons Generation Natural): the type registry's generation when the map last finished
+;; a run, and the visits its runs by the engine have made in that world.
+;; spent : (ephemeron hasheq fml-map -> Spent)   by the map's identity (`parse-fml` answers one map
+;; per text)
+(define spent (make-ephemeron-hasheq))
+
+;; tiered-run-map : fml-map node -> JSON   the engine while the map's runs in this world have
+;; visited fewer rules than `current-map-compile-after`, the map-program from then on. A world is
+;; the type registry as it was when the map's last run ended: a preparation holds only for as long
+;; as the registry is what it was, so a map whose types are registered anew between its runs (the
+;; tutorial's steps each define TLeft again) starts counting again and stays the engine's, which
+;; prepares nothing.
+(define (tiered-run-map m src)
+  (define s (or (hash-ref spent m #f) (let ([s (mcons (type-registry-generation) 0)]) (hash-set! spent m s) s)))
+  (unless (eqv? (mcar s) (type-registry-generation)) (set-mcdr! s 0))
+  (define prepared? (>= (mcdr s) (current-map-compile-after)))
+  (define before visits)
+  (define result (if prepared? (ir-run-map m src) (engine-run-map m src)))
+  ;; (a run that raised is not counted: it did not finish, and both routes raise alike)
+  (unless prepared? (set-mcdr! s (+ (mcdr s) (- visits before))))
+  ;; the run itself may have registered the map's own types: that is this map's world
+  (set-mcar! s (type-registry-generation))
+  result)
 (define (engine-run-map m src)
   (define maps (map-imports m))
   (define c (ctx m (for/fold ([h (hash)]) ([im (in-list (reverse maps))]) ; the map's own names win
@@ -404,6 +453,7 @@
 ;; ---- rules ------------------------------------------------------------------
 ;; every combination of the sources' matches, then the targets, dependents and nested rules
 (define (run-rule c r sc)
+  (set! visits (add1 visits))
   (let loop ([ss (fml-rule-sources r)] [sc sc])
     (cond
       [(null? ss) (run-rule-body c r sc)]
@@ -433,6 +483,7 @@
   (run-error r "Rule ~s: ~a" (rule-label r) (apply format fmt args)))
 
 (define (run-rule-body c r sc)
+  (set! visits (add1 visits))
   ;; a lone untransformed target carries the source value over (the specification's default)
   ;; … of the simple form `src.x -> tgt.x`: one source and one target, neither naming a variable,
   ;; nothing after. A target that names one (`tgt.e as t_e`) creates its element and no more.
@@ -1171,7 +1222,7 @@
            share-key rule-label source-text check-cardinality! in-list-mode rule-targets*
            run-error rule-error note-empty! fp-items fp-true? fp-scalar
            free-names extern-names rewrite-vars strip-value-steps asks-terminology?
-           item->jsexpr value->jsexpr path-steps fml-registrations engine-run-map))
+           item->jsexpr value->jsexpr path-steps fml-registrations engine-run-map tiered-run-map))
 
 (module+ test
   (require rackunit racket/file

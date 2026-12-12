@@ -140,3 +140,28 @@ By piece:
   few percent at most of any workload.
 - **Typing a site by its source's type.** Sites are lowered with no focus type; at run time each
   goes through FHIRPath's entry, which lowers it for the type it meets (as the engine does).
+
+## The default, behind a tier (2026-12-12)
+
+The owner asked for the route to be the default. What stood in the way was measured in "The
+result": a preparation costs some tens of microseconds and is thrown away when the type registry
+moves, and the route's modules with FHIRPath's IR cost a process 60 to 100 ms to load.
+
+| workload (a case or a run) | engine | route at once | default (tiered) |
+|---|---|---|---|
+| the tutorial, case after case (each step registers its TLeft anew) | 63.1 µs | 100.8 µs | 63.6 µs |
+| matchbox's maps | 63.7 µs | 45.5 µs | 44.6 µs |
+| a response of 600 items to a Patient | 1.80 ms | 1.18 ms | 1.21 ms |
+| … to an Observation of 600 components | 26.0 ms | 5.5 ms | 6.4 ms |
+| a Patient of 200 names and telecoms | 23.5 ms | 6.1 ms | 6.5 ms |
+| `raco fml --tck` (CPU) | 885 ms | 988 ms | 895 ms |
+| `raco fml <map> --transform <one resource>` (CPU) | 599 ms | 724 ms | 604 ms |
+
+The rule: the engine until a map's runs in one world have visited 1,000 rules and rule bodies,
+the map-program from then on; a world ends when the type registry moves between two runs of the
+map. A count of work, not of runs: a response of 600 items is past it after one run, a map of
+three rules after some hundreds. Tried first and changed: the accounting in a `dynamic-wind` (1.4
+µs a run on the tutorial's 60 µs cases; in line, 0.7).
+
+Not built: deciding a map's FIRST run by the size of its source (a single run over 600 items is
+four times slower by the engine, once; knowing the size means walking the source first).
