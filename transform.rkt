@@ -49,7 +49,9 @@
          (only-in fhirpath/value item->system fp-long? fp-long-v)
          (only-in fhirpath/decimal fp-decimal? decimal->string)
          (only-in fhirpath/temporal-ops moment? moment-kind moment->string)
-         (only-in fhir/serialize/to-json node->jsexpr))
+         (only-in fhir/serialize/to-json node->jsexpr)
+         (only-in fhir/serialize/from-json from-json)
+         (only-in fhir/result/result ok? ok-value))
 
 ;; the terminology service answers `translate` through a ConceptMap that is no block of the map,
 ;; and FHIRPath's memberOf() and %terminologies; a map that asks neither never loads it (it is a
@@ -163,6 +165,17 @@
 (define (make-root-slot init type)
   (define b (box init))
   (tslot (lambda () (unbox b)) (lambda (v) (set-box! b v)) type #f))
+
+;; as-source : value -> value   a value being built, read as a source: what it holds so far, as a
+;; node of its type. The reference implementation says it of its variables: "once source, always
+;; source, but target can be treated as source at user convenience" — WHO's immunization maps fill
+;; a model in one group and read it in the next. A target whose type is not known, or whose value
+;; does not read as that type, stays the target it is.
+(define (as-source v)
+  (cond [(and (tslot? v) (tslot-type v) (hash? ((tslot-get v))))
+         (define read (from-json (finalize ((tslot-get v))) #:type (tslot-type v) #:lenient? #t))
+         (if (ok? read) (ok-value read) v)]
+        [else v]))
 
 ;; choice-field : node elem -> the field holding `elem`: itself, or a choice variant (`value` ->
 ;; `valueDecimal`, whichever the node has)
@@ -539,10 +552,17 @@
   (define context (lookup sc (fml-source-context s)))
   (unless context (rule-error r "unbound source variable ~a" (fml-source-context s)))
   (cond [(not (fml-source-element s)) (list context)]
-        [(fhir? context) (let ([v (fhir-ref context (choice-field context (fml-source-element s)) '())])
-                           (cond [(null? v) '()] [(list? v) v] [else (list v)]))]
+        [(fhir? context) (element-values context (fml-source-element s))]
         ;; a primitive's `value` is the primitive (a `types` group for a primitive reads it so)
         [(and (equal? (fml-source-element s) "value") (type-name-of context)) (list context)]
+        [(tslot? context) (element-values (as-source context) (fml-source-element s))]
+        [else '()]))
+
+;; element-values : value element-name -> (listof value)   a node's values of an element (a choice:
+;; whichever member is there); nothing of anything else
+(define (element-values context element)
+  (cond [(fhir? context) (let ([v (fhir-ref context (choice-field context element) '())])
+                           (cond [(null? v) '()] [(list? v) v] [else (list v)]))]
         [else '()]))
 
 ;; check-cardinality! : rule source count -> void   `min..max`: the element's cardinality in the
@@ -580,6 +600,12 @@
         [(type-name-of v) => (lambda (actual) (equal? actual (symbol->string declared)))]
         [else #t]))
 
+;; readable : tslot -> node | #f   a value being built as an expression reads it: a node of its
+;; type, or nothing where it has no type or does not read as one
+(define (readable slot)
+  (define read (as-source slot))
+  (and (not (tslot? read)) read))
+
 ;; ---- targets ----------------------------------------------------------------
 (define (run-target c r t sc implicit?)
   (cond
@@ -592,8 +618,33 @@
        (match tr
          [(fml-invoke "evaluate" (list var (fml-fhirpath ast)))
           (let ([items (fp-items ast (lookup sc var) sc)]) (if (pair? items) (car items) 'null))]
-         [_ (transform-value c r tr sc #f)]))
+         [_ (standalone c (transform-value c r tr sc #f) tr sc)]))
      (if (fml-target-variable t) (bind sc (fml-target-variable t) v) sc)]))
+
+;; standalone : ctx value transform scope -> value   what a target with no context binds its variable
+;; to. An object — `create('T') as v`, `cc(system, code) as coding` — is a value being built on its
+;; own: a target for the rules and groups that are given the variable, and read as a source by
+;; those that read it (`as-source`), of the type created or the transform's own. Anything else is
+;; the value. (An object was bound as bare JSON, which nothing could write into and no FHIRPath
+;; expression could read.)
+(define (standalone c v tr sc)
+  (if (hash? v) (make-root-slot v (standalone-type c tr sc)) v))
+(define (standalone-type c tr sc)
+  (or (created-type c tr)
+      (let ([name (value-type tr sc)]) (and (string? name) (type-sym c name)))))
+
+;; created-type : ctx transform -> symbol | #f   the type `create('T')` names: a type of the map by
+;; its alias or name, a registered type, or a structure by its canonical (the one a `uses` names by
+;; that url, else the definition itself, registered as `uses` registers one)
+(define (created-type c tr)
+  (match tr
+    [(fml-invoke "create" (list (fml-literal (? string? name))))
+     (or (type-sym c name)
+         (and (regexp-match? #rx"/" name)
+              (or (type-sym c (url-leaf name))
+                  (let ([sd (resolve-structure-definition/data (canonical-url name))])
+                    (and sd (register-structure-definition! sd))))))]
+    [_ #f]))
 
 ;; share-key : target -> key   what the rules that share one target element agree on: the rule id
 ;; `share <id>` names, else (the list mode `share` alone) the element itself
@@ -719,8 +770,12 @@
      (define t (hash-ref transforms name #f))
      (define rt (and t (transform-result-type t)))
      (if (procedure? rt) (rt args) rt)]
-    [(fml-var name) (type-name-of (lookup sc name))]
+    [(fml-var name) (variable-type-name (lookup sc name))]
     [_ #f]))
+;; variable-type-name : value -> type-name | #f   the type of what a variable holds: a source value's,
+;; or that of a value being built (`c(…) as coding`, then `obs.value = coding`)
+(define (variable-type-name v)
+  (if (and (tslot? v) (tslot-type v)) (symbol->string (tslot-type v)) (type-name-of v)))
 (define (literal-arg args i)                       ; the i-th argument when it is a literal, else #f
   (and (> (length args) i) (fml-literal? (list-ref args i)) (fml-literal-value (list-ref args i))))
 
@@ -812,13 +867,23 @@
 ;; translate's third argument names what comes back; a Coding or a CodeableConcept is that type's
 ;; value, which is what picks a choice target's key (`item.location = translate(…, 'CodeableConcept')`
 ;; is `locationCodeableConcept`: it was written under the bare name `location`)
-(define-transform "translate" (lambda (args) (let ([mode (literal-arg args 2)]) (and (member mode '("Coding" "CodeableConcept")) mode)))
+;; The output is read in any case (`'coding'`: WHO's immunization maps write it so, and the
+;; reference implementation answers a Coding for it; read by its exact spelling alone it was the
+;; code, a string written where a Coding was asked for).
+(define-transform "translate" (lambda (args) (let ([mode (translate-output (literal-arg args 2))]) (and (member mode '("Coding" "CodeableConcept")) mode)))
   (c r args sc slot)
   (match args
     [(list v (fml-literal map-url)) (translate c r (arg-value v sc) map-url "code")]
-    [(list v (fml-literal map-url) (fml-literal mode)) (translate c r (arg-value v sc) map-url mode)]
+    [(list v (fml-literal map-url) (fml-literal mode)) (translate c r (arg-value v sc) map-url (translate-output mode))]
     [_ (rule-error r "translate takes a variable, a concept map and a mode")]))
 (define-transform "uuid" "string" (c r args sc slot) (uuid))
+
+;; translate-output : any -> any   one of the specification's five outputs as it spells it (code,
+;; system, display, Coding, CodeableConcept) when the text given is one in another case; else as given
+(define (translate-output mode)
+  (cond [(not (string? mode)) mode]
+        [(findf (lambda (o) (string-ci=? o mode)) '("code" "system" "display" "Coding" "CodeableConcept"))]
+        [else mode]))
 
 ;; ---- escape: one kind of escaping to another ----------------------------------------
 ;; An Escaping is (escaping read write): string -> string each way — `read` the text an escaped
@@ -1019,12 +1084,14 @@
 (define (fp-items ast focus sc)
   (define vars (scope-vars sc))
   (define rd (reading-of ast))
-  ;; the %externals: the scope's SOURCE variables the expression names (each a collection: a
-  ;; constant may hold several values), not its targets
+  ;; the %externals: the scope's variables the expression names — a source's value (a collection:
+  ;; a constant may hold several values), and a typed target as it stands, read as a source
   (define named
     (for/fold ([h (hash)]) ([n (in-list (reading-names rd))])
       (define v (hash-ref vars n unbound))
-      (if (or (eq? v unbound) (tslot? v)) h (hash-set h n (if (list? v) v (list v))))))
+      (cond [(eq? v unbound) h]
+            [(tslot? v) (let ([read (readable v)]) (if read (hash-set h n (list read)) h))]
+            [else (hash-set h n (if (list? v) v (list v)))])))
   ;; an expression that asks a terminology question (FHIR's memberOf(), %terminologies) is given
   ;; the service over what is in context: the data source, the registry, the packages
   (define externals (if (asks-terminology? ast) (hash-set named "terminologies" (list (make-terminology/resolver (current-terminology-resolver)))) named))
@@ -1204,7 +1271,8 @@
 (define (call-group c g args sc)
   (define sc* (for/fold ([s (scope (ctx-constants c) (scope-shares sc))])
                         ([p (in-list (fml-group-params g))] [v (in-list args)])
-                (bind s (fml-param-name p) v)))
+                ;; a value being built, given to a SOURCE parameter, is read as it stands
+                (bind s (fml-param-name p) (if (eq? (fml-param-mode p) 'source) (as-source v) v))))
   (run-group c g sc*))
 
 ;; ---- what the Core IR's back ends share with this engine (fml/ir) -------------------------------
@@ -1219,6 +1287,7 @@
            find-group all-groups type-sym of-type? types-group primitive-types-group
            choice-field type-name-of narrowed as-hash as-list finalize
            coerce coerce/checked check-primitive-target! value-type transform-value transform-ref
+           as-source element-values standalone-type readable variable-type-name
            share-key rule-label source-text check-cardinality! in-list-mode rule-targets*
            run-error rule-error note-empty! fp-items fp-true? fp-scalar
            free-names extern-names rewrite-vars strip-value-steps asks-terminology?

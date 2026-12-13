@@ -107,6 +107,10 @@
      (define v (match (map-target-transform t)
                  [(map-evaluate (map-ref-name var _) site)
                   (let ([items (site-items (cache rn site) (lookup sc var) sc)]) (if (pair? items) (car items) 'null))]
+                                  ;; an object made on its own is a value being built (the engine's `standalone`)
+                 [(and tr (map-op _ _))
+                  (let ([v (transform-value* rn r t tr sc #f)])
+                    (if (hash? v) (root-slot v (standalone-type (run-ctx rn) (origin-transform t) sc)) v))]
                  [tr (transform-value* rn r t tr sc #f)]))
      (if (map-target-variable t) (bind sc (map-target-variable t) v) sc)]))
 

@@ -857,3 +857,41 @@ module's own, the reference) or `ir` (the map-program from a map's first run).
 - The harness's arm calls `tiered-run-map` from the `internal` submodule: `run-map`'s contract
   refuses a result that is no object, which a generated map can make and the engine's uncontracted
   entry answers.
+
+**Published maps: a value made on its own; `translate`'s output; a choice's key** (2026-12-13; the
+fhir repository's ecosystem plan, phase F: `QuestionnaireResponse/$extract` by a StructureMap, held
+to HL7's engine over WHO's immunization guide's 33 published responses and SDC's own maps —
+fhir-examples' `ecosystem/forms-extract.rkt`). As first measured all 33 of WHO's cases were refused
+here; after these four, 34 of 36 map cases state the same facts as HL7's engine (2,630), and the
+two others are WHO's own map writing a Quantity into a Quantity's number, refused here at the
+rule ("A primitive element takes a primitive") and written by the reference. `tests/
+standalone-target-test.rkt` (5 cases, each on the engine and both back ends of the map-program,
+which must answer the same).
+- **A value made on its own is a target, and is read as a source** (transform.rkt `standalone`,
+  `standalone-type`, `created-type`, `as-source`, `readable`, `element-values`; ir/tree.rkt,
+  ir/closure.rkt, ir/runtime.rkt the same). `qr -> create('<a logical model's url>') as model then
+  { qr then Fill(qr, model); qr then Write(model, bundle); }` is how every WHO map is written.
+  The variable of a target with NO context was bound to the transform's bare JSON, which nothing
+  could write into ("target context immz is not a target") and no expression could read (SDC's
+  own map: `cc(…) as coding`, then `obs.code = (%coding)` wrote the printed form of a hash
+  table into a string). An object such a target makes is now a root slot of its type — the type
+  `create` names (an alias, a type, or a structure by its canonical: the `uses` of that url, else
+  the definition registered as `uses` registers one), else the transform's own result type
+  (`cc` a CodeableConcept). Given to a SOURCE parameter of a group (`call-group`, `call-scope`)
+  it is read as it stands, a node of its type; a source that names one of its elements reads it
+  the same way; a FHIRPath expression that names the variable is given it as a node (a typed
+  target was never an external: `fp-items`, `site-items`). The reference implementation says it
+  of its variables: "once source, always source, but target can be treated as source". An
+  expression that names a target now reads the target built so far, which costs a read of it
+  per evaluation; it answered nothing before.
+- **A variable that holds a built value carries its type** (`variable-type-name`): `c(…) as
+  coding`, then `obs.value = coding` picks the choice's key from it.
+- **`translate`'s output is read in any case** (`translate-output`): WHO writes `'coding'`; by
+  its exact spelling alone it was the code, a string written where a Coding was asked for.
+- **A choice given a type it does not take is written under that type's key** (schema.rkt
+  `element-of`: R4's `Observation.value[x]` and a Coding is `valueCoding`, as the reference
+  writes it; a validator then says the element is not there). It was the bare name `value`,
+  which is no FHIR key at all.
+Every floor where it was (6/6 + 15/15, 43/43, 17/17, 37/37 both ways, 29/37, 58/58, 21/31, 55/58,
+58/58 + 25/25; the engine and the map-program 0 differ over the corpus and the generated maps);
+tests 615 -> 621.

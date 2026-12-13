@@ -96,6 +96,10 @@
     [(not specs) (element sym #f (type-name->ty forced))]                 ; no schema: open
     [(field specs sym) => field->element]
     [(and forced (field specs (choice-key sym forced))) => field->element] ; `value` + Quantity
+    ;; a choice given a type it does not take (R4's Observation.value[x] and a Coding): the key that
+    ;; type names, `valueCoding`, as the reference implementation writes it — no element of the type,
+    ;; which a validator says; under the bare name it was no FHIR key at all
+    [(and forced (choice-base? ty sym)) (element (choice-key sym forced) #f (type-name->ty forced))]
     [(choice-base? ty sym) (element sym #f (type-name->ty forced))]        ; a choice, variant unknown
     [else #f]))
 
@@ -113,6 +117,7 @@
   (check-equal? (element-of 'Observation "id") (element 'id #f (prim "string")))          ; a raw leaf
   (check-equal? (element-of 'Observation "value" "Quantity") (element 'valueQuantity #f 'Quantity))
   (check-equal? (element-of 'Observation "value") (element 'value #f #f))                ; a choice, open
+  (check-equal? (element-of 'Observation "value" "Coding") (element 'valueCoding #f 'Coding)) ; a type it does not take
   (check-equal? (element-of 'Observation "valueString") (element 'valueString #f (prim "string")))
   (check-false (element-of 'Observation "nope"))
   (check-equal? (element-of #f "anything" "integer") (element 'anything #f (prim "integer")))  ; no schema

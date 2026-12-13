@@ -151,6 +151,10 @@
          [(map-evaluate (map-ref-name var _) site)
           (let ([sc* (cache cx site)])
             (lambda (c sc) (let ([items (site-items sc* (lookup sc var) sc)]) (if (pair? items) (car items) 'null))))]
+                  [(and tr (map-op _ _))
+          (let ([f (compile-transform cx r t tr)]
+                [origin (fml-target-transform (map-target-origin t))])
+            (lambda (c sc) (let ([v (f c sc #f)]) (if (hash? v) (root-slot v (standalone-type c origin sc)) v))))]
          [tr (let ([f (compile-transform cx r t tr)]) (lambda (c sc) (f c sc #f)))]))
      (lambda (c sc) (let ([v (value c sc)]) (if variable (bind sc variable v) sc)))]))
 
@@ -195,7 +199,7 @@
     (define src-elem (lookup sc source-key))
     (define evaluated (and eval-site (site-items eval-site #f sc)))
     (define forced-type (cond [(pair? evaluated) (type-name-of (car evaluated))]
-                              [(eq? static-type 'dynamic) (type-name-of (lookup sc typed-name))]
+                              [(eq? static-type 'dynamic) (variable-type-name (lookup sc typed-name))]
                               [tr static-type]
                               [(and implicit? src-elem) (type-name-of src-elem)]
                               [else #f]))

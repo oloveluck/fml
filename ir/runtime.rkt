@@ -265,7 +265,9 @@
         (let ([vars (scope-vars sc)])
           (for/fold ([h (hash)]) ([n (in-list names)])
             (define v (hash-ref vars n unbound))
-            (if (or (eq? v unbound) (tslot? v)) h (hash-set h n (if (list? v) v (list v))))))))
+            (cond [(eq? v unbound) h]
+                  [(tslot? v) (let ([read (readable v)]) (if read (hash-set h n (list read)) h))]
+                  [else (hash-set h n (if (list? v) v (list v)))])))))
   (define externals (if (sitec-asks? c) (hash-set named "terminologies" (list (make-terminology/resolver (current-terminology-resolver)))) named))
   (define roots (if focus (list focus) '()))
   (define (try run) (with-handlers ([exn:fail? (lambda (_) '())]) (run roots externals)))
@@ -317,6 +319,7 @@
         [(fhir? context) (let ([v (fhir-ref context (choice-field* context element) '())])
                            (cond [(null? v) '()] [(list? v) v] [else (list v)]))]
         [(and (equal? element "value") (type-name-of context)) (list context)]
+        [(tslot? context) (element-values (as-source context) element)]   ; a value being built, read
         [else '()]))
 
 ;; check-cardinality : MapRule MapSource Natural -> Void   `min..max`, or the run stops
@@ -355,7 +358,8 @@
 (define (call-scope c g args sc)
   (for/fold ([s (scope (ctx-constants c) (scope-shares sc))])
             ([p (in-list (map-group-params g))] [v (in-list args)])
-    (bind s (map-param-name p) v)))
+    ;; a value being built, given to a SOURCE parameter, is read as it stands (the engine's rule)
+    (bind s (map-param-name p) (if (eq? (map-param-mode p) 'source) (as-source v) v))))
 
 ;; types-group-index : MapBody Ctx (hasheq fml-group -> Index) value slot -> Index | #f   the
 ;; `types` group the engine would run for an implicit copy of this value into this slot
