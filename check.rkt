@@ -35,6 +35,9 @@
          (only-in fhir/serialize/from-json from-json)
          (only-in fhir/registry register-resources!)
          (only-in json read-json jsexpr->string)
+         (only-in fhir/core/r5/codes code:map-transform codes:map-transform code:type-derivation-rule
+                  code:issue-severity)
+         (only-in fhir/kernel/code-set code-set-codes)
          (only-in fhirpath/print fhirpath->string)
          (only-in fhir/result/result ok? ok-value))
 
@@ -187,7 +190,7 @@
 ;; parameters"), so the map is not portable. A warning: matchbox's own quantity.map is written so.
 (define (unspecified-arguments c t)
   (match (fml-target-transform t)
-    [(fml-invoke "qty" (list _ _ _))
+    [(fml-invoke (code:map-transform "qty") (list _ _ _))
      (list (finding c t 'warning
                     "qty with three arguments is not a form the specification has (it is `qty(text)` or `qty(value, unit, [system, code])`: a system comes with its code); this engine writes the system without a code, the reference implementation refuses the rule"))]
     [_ '()]))
@@ -226,8 +229,7 @@
     [_ '()]))
 ;; the transforms of the specification's table (the code system http://hl7.org/fhir/map-transform)
 (define specified-transforms
-  '("create" "copy" "truncate" "escape" "cast" "append" "translate" "reference" "dateOp" "uuid" "pointer" "evaluate"
-    "cc" "c" "qty" "id" "cp"))
+  (code-set-codes codes:map-transform))
 
 ;; a target clause: a target context in scope, the element on its type, a value that fits; `as` binds
 (define (target-clause c t sc)
@@ -250,7 +252,7 @@
 ;; the type a target variable gets: create('T') names it; otherwise the element's
 (define (created-type c t elem-ty)
   (match (fml-target-transform t)
-    [(fml-invoke "create" (list (fml-literal ty))) (or (type-of c ty) elem-ty)]
+    [(fml-invoke (code:map-transform "create") (list (fml-literal ty))) (or (type-of c ty) elem-ty)]
     [_ elem-ty]))
 
 ;; what the structures decide about an assignment: a string into a complex element, a complex
@@ -352,7 +354,7 @@
      (define sds (filter sd? (artifacts (compile-project spec))))
      ;; its definitions resolve by canonical (a profile of a profile, an extension)
      (register-resources! sds #:source (string->symbol (format "fml --profile ~a" spec)))
-     (define profiles (filter (lambda (sd) (equal? (hash-ref sd 'derivation #f) "constraint")) sds))
+     (define profiles (filter (lambda (sd) (equal? (hash-ref sd 'derivation #f) (code:type-derivation-rule "constraint"))) sds))
      (when (null? profiles) (raise-user-error 'fml "--profile ~a: the FSH defines no profile" spec))
      profiles]
     [else
@@ -378,10 +380,11 @@
   (define applicable (filter (lambda (sd) (member (hash-ref sd 'type type) (list type))) profiles))
   (define empties (current-empty-targets))               ; target -> EmptyReason, when the run recorded them
   (for/list ([iss (in-list (validate-issues out #:profiles applicable))]
-             #:when (member (issue-severity iss) '("error" "fatal" "warning")))
+             #:when (member (issue-severity iss) (list (code:issue-severity "error") (code:issue-severity "fatal")
+                                                       (code:issue-severity "warning"))))
     (define target (trace-target paths (issue-path iss)))
     (define reason (and target empties (hash-ref empties target #f)))
-    (diagnostic 'fml 'validate (if (equal? (issue-severity iss) "warning") 'warning 'error)
+    (diagnostic 'fml 'validate (if (equal? (issue-severity iss) (code:issue-severity "warning")) 'warning 'error)
                 (format "~a~a: ~a~a" label (issue-path iss) (issue-msg iss)
                         (unwritten-note entry out (issue-path iss) target reason (and empties #t) drops))
                 ;; a `where` that held for none is said at the rule that has it (the fix is there),

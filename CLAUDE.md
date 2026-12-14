@@ -895,3 +895,15 @@ which must answer the same).
 Every floor where it was (6/6 + 15/15, 43/43, 17/17, 37/37 both ways, 29/37, 58/58, 21/31, 55/58,
 58/58 + 25/25; the engine and the map-program 0 differ over the corpus and the generated maps);
 tests 615 -> 621.
+
+**FHIR's codes through the generated core sets** (2026-12-14; the fhir repository's CLAUDE.md, "The
+spec-driven sweep, over the core"). The modules where this language meets FHIR name a code of a
+published code system as `(code:<set> "x")` from `fhir/core/r4/codes` or `fhir/core/r5/codes`
+(generated from the core packages), a core extension by `ext:<name>` from `fhir/core/r4/extensions`,
+and a set's codes by `code-set-codes` where a list was typed. `tests/spec-driven-test.rkt` holds
+them to it, each exception named with its reason; the language's own words (lexer, parser,
+printer, editor support) are not held. No answer changed.
+Here: the StructureMap's transforms, list modes, group type modes and input modes are R5's sets
+(`specified-transforms` in check.rkt is `codes:map-transform`), a ConceptMap's relationship is
+R5's and an R4 equivalence is read through R4's set, `id()`'s type system is the identifier-type
+set's code system (`code-set-systems`), and `cp()`'s inferred system is a contact point system code.

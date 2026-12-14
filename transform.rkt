@@ -38,6 +38,9 @@
          (only-in fhir/sd/logical register-structure-definition! resolve-structure-definition/data)
          (only-in fhir/sd/sd-index resolve-canonical-raw)
          (only-in fhir/registry registered-resource)
+         (only-in fhir/core/r5/codes code:map-transform code:contact-point-system)
+         (prefix-in r4: (only-in fhir/core/r4/codes codes:identifier-type))
+         (only-in fhir/kernel/code-set code-set-systems)
          (only-in fhir/diagnostic diagnostic loc raise-diagnostic attached-loc)
          (only-in fhir/canonical canonical-url)
          (only-in fhir/data-source current-data-source data-source-all)
@@ -616,7 +619,7 @@
      (define tr (fml-target-transform t))
      (define v
        (match tr
-         [(fml-invoke "evaluate" (list var (fml-fhirpath ast)))
+         [(fml-invoke (code:map-transform "evaluate") (list var (fml-fhirpath ast)))
           (let ([items (fp-items ast (lookup sc var) sc)]) (if (pair? items) (car items) 'null))]
          [_ (standalone c (transform-value c r tr sc #f) tr sc)]))
      (if (fml-target-variable t) (bind sc (fml-target-variable t) v) sc)]))
@@ -638,7 +641,7 @@
 ;; that url, else the definition itself, registered as `uses` registers one)
 (define (created-type c tr)
   (match tr
-    [(fml-invoke "create" (list (fml-literal (? string? name))))
+    [(fml-invoke (code:map-transform "create") (list (fml-literal (? string? name))))
      (or (type-sym c name)
          (and (regexp-match? #rx"/" name)
               (or (type-sym c (url-leaf name))
@@ -784,7 +787,7 @@
   (define sch (type-schema-of ty))
   (and sch (resource-parent? (type-schema-parent sch)) #t))
 
-(define-transform "create" (lambda (args) (literal-arg args 0)) (c r args sc slot)
+(define-transform (code:map-transform "create") (lambda (args) (literal-arg args 0)) (c r args sc slot)
   (match args
     [(list (fml-literal ty)) (if (resource-type? (string->symbol ty)) (hash 'resourceType ty) (hash))]
     ['() (hash)]
@@ -792,7 +795,7 @@
 ;; A transform's first argument is a variable by name, or a literal, or an expression in
 ;; parentheses (`copy(true)`, `cast('12', 'integer')`): `arg-value` reads all three. (They were
 ;; looked up as variable names: a literal gave nothing, silently.)
-(define-transform "copy" #f (c r args sc slot)
+(define-transform (code:map-transform "copy") #f (c r args sc slot)
   (match args [(list v) (arg-value v sc)] [_ (rule-error r "copy takes one variable")]))
 ;; resource-identity : rule transform-name variable-name scope -> (values type id)
 ;; the type and id of the resource a variable holds, for a reference to it. A target resource being
@@ -815,20 +818,20 @@
     [else (rule-error r "~a() needs a resource, ~a is not one" transform v)]))
 
 ;; reference(resource): the relative reference to it, `Type/id`
-(define-transform "reference" "string" (c r args sc slot)
+(define-transform (code:map-transform "reference") "string" (c r args sc slot)
   (match args
-    [(list (? string? v)) (let-values ([(type id) (resource-identity r "reference" v sc)]) (format "~a/~a" type id))]
+    [(list (? string? v)) (let-values ([(type id) (resource-identity r (code:map-transform "reference") v sc)]) (format "~a/~a" type id))]
     [_ (rule-error r "reference takes one variable")]))
 ;; pointer(resource): "the appropriate string to put in a reference that refers to the resource" —
 ;; as the reference implementation writes it, the resource's id as a URN (`urn:uuid:<id>`: what a
 ;; Bundle entry's fullUrl is, for a resource whose id is a UUID)
-(define-transform "pointer" "string" (c r args sc slot)
+(define-transform (code:map-transform "pointer") "string" (c r args sc slot)
   (match args
-    [(list (? string? v)) (let-values ([(type id) (resource-identity r "pointer" v sc)]) (string-append "urn:uuid:" id))]
+    [(list (? string? v)) (let-values ([(type id) (resource-identity r (code:map-transform "pointer") v sc)]) (string-append "urn:uuid:" id))]
     [_ (rule-error r "pointer takes one variable")]))
 ;; cast(source, type?): "Target type can be left as implicit if there is one and only one target
 ;; type known" — the target element's own primitive type
-(define-transform "cast" (lambda (args) (literal-arg args 1)) (c r args sc slot)
+(define-transform (code:map-transform "cast") (lambda (args) (literal-arg args 1)) (c r args sc slot)
   (define (convert v ty)
     (define raw (arg-value v sc))
     (define out (coerce raw ty))
@@ -847,11 +850,11 @@
      (convert v (or (and slot (tslot-prim slot))
                     (rule-error r "cast(~a): the target's type is not known here — name it, cast(~a, 'integer')" v v)))]
     [_ (rule-error r "cast takes a variable and optionally a type name")]))
-(define-transform "evaluate" #f (c r args sc slot)
+(define-transform (code:map-transform "evaluate") #f (c r args sc slot)
   (match args
     [(list v (fml-fhirpath ast)) (fp-scalar-over ast (lookup sc v) sc)]
     [_ (rule-error r "evaluate takes a variable and an expression")]))
-(define-transform "truncate" "string" (c r args sc slot)
+(define-transform (code:map-transform "truncate") "string" (c r args sc slot)
   (define-values (s n)
     (match args
       [(list v (fml-literal n)) (values (arg-value v sc) (string->number n))]
@@ -870,13 +873,13 @@
 ;; The output is read in any case (`'coding'`: WHO's immunization maps write it so, and the
 ;; reference implementation answers a Coding for it; read by its exact spelling alone it was the
 ;; code, a string written where a Coding was asked for).
-(define-transform "translate" (lambda (args) (let ([mode (translate-output (literal-arg args 2))]) (and (member mode '("Coding" "CodeableConcept")) mode)))
+(define-transform (code:map-transform "translate") (lambda (args) (let ([mode (translate-output (literal-arg args 2))]) (and (member mode '("Coding" "CodeableConcept")) mode)))
   (c r args sc slot)
   (match args
     [(list v (fml-literal map-url)) (translate c r (arg-value v sc) map-url "code")]
     [(list v (fml-literal map-url) (fml-literal mode)) (translate c r (arg-value v sc) map-url (translate-output mode))]
     [_ (rule-error r "translate takes a variable, a concept map and a mode")]))
-(define-transform "uuid" "string" (c r args sc slot) (uuid))
+(define-transform (code:map-transform "uuid") "string" (c r args sc slot) (uuid))
 
 ;; translate-output : any -> any   one of the specification's five outputs as it spells it (code,
 ;; system, display, Coding, CodeableConcept) when the text given is one in another case; else as given
@@ -1002,15 +1005,15 @@
 (define-syntax-rule (define-constructor name result-type (r vals) body ...)
   (define-transform name result-type (c r args sc slot)
     (let ([vals (for/list ([a (in-list args)]) (arg-value a sc))]) body ...)))
-(define-constructor "c" "Coding" (r vals)
+(define-constructor (code:map-transform "c") "Coding" (r vals)
   (match vals [(list system code) (coding system code)] [(list system code display) (coding system code display)]
          [_ (rule-error r "c takes a system, a code and optionally a display")]))
-(define-constructor "cc" "CodeableConcept" (r vals)
+(define-constructor (code:map-transform "cc") "CodeableConcept" (r vals)
   (match vals
     [(list text) (hasheq 'text text)]
     [(list system code more ...) (hasheq 'coding (list (apply coding system code more)))]
     [_ (rule-error r "cc takes a text, or a system, a code and optionally a display")]))
-(define-constructor "qty" "Quantity" (r vals)
+(define-constructor (code:map-transform "qty") "Quantity" (r vals)
   (match vals
     [(list text)
      (match (regexp-match #px"^\\s*(<=|>=|<|>)?\\s*([-+]?[0-9.]+)\\s*(.*)$" (format "~a" text))
@@ -1022,8 +1025,8 @@
     [(list v unit system code) (hasheq 'value (number-of v) 'unit unit 'system system 'code code)]
     [_ (rule-error r "qty takes a text, or a value, a unit and optionally a system and a code")]))
 ;; "type is a code from the identifier type value set": a coding in that value set's code system
-(define identifier-type-system "http://terminology.hl7.org/CodeSystem/v2-0203")
-(define-constructor "id" "Identifier" (r vals)
+(define identifier-type-system (car (code-set-systems r4:codes:identifier-type)))
+(define-constructor (code:map-transform "id") "Identifier" (r vals)
   (match vals
     [(list system value) (hasheq 'system system 'value value)]
     [(list system value type)
@@ -1034,26 +1037,26 @@
 ;; with an @, a web address, a number as a phone writes it; nothing when the content does not say
 (define (contact-system v)
   (and (string? v)
-       (cond [(regexp-match? #px"^(?i:mailto:)|^[^@\\s]+@[^@\\s]+$" v) "email"]
-             [(regexp-match? #px"^(?i:https?://|ftp://|www[.])" v) "url"]
-             [(regexp-match? #px"^(?i:fax:)" v) "fax"]
-             [(regexp-match? #px"^(?i:sms:)" v) "sms"]
-             [(regexp-match? #px"^(?i:tel:)|^[+(]?[0-9][-0-9 ()./]{4,}$" v) "phone"]
+       (cond [(regexp-match? #px"^(?i:mailto:)|^[^@\\s]+@[^@\\s]+$" v) (code:contact-point-system "email")]
+             [(regexp-match? #px"^(?i:https?://|ftp://|www[.])" v) (code:contact-point-system "url")]
+             [(regexp-match? #px"^(?i:fax:)" v) (code:contact-point-system "fax")]
+             [(regexp-match? #px"^(?i:sms:)" v) (code:contact-point-system "sms")]
+             [(regexp-match? #px"^(?i:tel:)|^[+(]?[0-9][-0-9 ()./]{4,}$" v) (code:contact-point-system "phone")]
              [else #f])))
-(define-constructor "cp" "ContactPoint" (r vals)
+(define-constructor (code:map-transform "cp") "ContactPoint" (r vals)
   (match vals
     [(list value) (drop-nulls (hasheq 'system (contact-system value) 'value value))]
     [(list system value) (hasheq 'system system 'value value)]
     [_ (rule-error r "cp takes a value, optionally after a system")]))
 ;; escape(source, fmt1, fmt2): the source, read as escaped in fmt1, written escaped in fmt2
-(define-constructor "escape" "string" (r vals)
+(define-constructor (code:map-transform "escape") "string" (r vals)
   (define (kind name)
     (or (and (string? name) (hash-ref escapings name #f))
         (rule-error r "escape: ~s is not a kind of escaping (~a)" name (string-join (sort (hash-keys escapings) string<?) ", "))))
   (match vals
     [(list s from to) (if (string? s) ((escaping-write (kind to)) ((escaping-read (kind from)) s)) s)]
     [_ (rule-error r "escape takes a variable and two kinds of escaping: escape(v, 'plain', 'json')")]))
-(define-constructor "append" "string" (r vals)
+(define-constructor (code:map-transform "append") "string" (r vals)
   ;; texts and numbers are joined; a complex value has no text (it was joined as Racket prints a
   ;; table: `#hasheq((ab . test))x`)
   (for ([a (in-list vals)]) (when (or (hash? a) (list? a)) (rule-error r "append joins texts: one of its values is a complex value")))

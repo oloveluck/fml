@@ -10,7 +10,8 @@
 ;;; A Row of a run is {source: "Type/id", target, errors, resource} (or {source, error} when the
 ;;; transform fails).
 
-(require racket/contract racket/list racket/string racket/match racket/runtime-path racket/file json
+(require (only-in fhir/core/r5/codes code:issue-severity)
+         racket/contract racket/list racket/string racket/match racket/runtime-path racket/file json
          fhir/lang/workspace
          (only-in fhir/diagnostic diagnostic loc exn:fail:diagnostic exn:fail:diagnostic? exn:fail:diagnostic-diagnostic
                   diagnostic->jsexpr)
@@ -77,7 +78,7 @@
   (with-handlers ([exn:fail? (lambda (_) 'null)])
     (dynamic-require 'fhir/conformance/operations #f)
     (define oo ((dynamic-require 'fhir/operation 'apply-operation) "$validate" r))
-    (for/sum ([i (in-list (hash-ref oo 'issue '()))]) (if (member (hash-ref i 'severity #f) '("error" "fatal")) 1 0))))
+    (for/sum ([i (in-list (hash-ref oo 'issue '()))]) (if (member (hash-ref i 'severity #f) (list (code:issue-severity "error") (code:issue-severity "fatal"))) 1 0))))
 
 (define (run ws path text opts)
   (load-tower! ws)

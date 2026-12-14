@@ -17,7 +17,9 @@
          (only-in fhirpath/print fhirpath->string)
          (only-in fhirpath/parser/ast fp-lit fp-lit? fp-lit-value)
          (only-in "schema.rkt" element-of element-key element-list? element-ty)
-         (only-in fhir/serialize/jsexpr-util drop-false jref jlist))
+         (only-in fhir/serialize/jsexpr-util drop-false jref jlist)
+         fhir/core/r5/codes
+         (prefix-in r4: (only-in fhir/core/r4/codes code:concept-map-equivalence)))
 
 ;; a StructureMap's expressions are FHIRPath TEXT, read when one is read back into a map
 ;; (`structuremap->fml`); a map that came from its own text holds them as trees already, and a
@@ -31,7 +33,7 @@
   ;; the metadata lines are the resource's own elements; what the language has syntax for is the
   ;; syntax's. No status given is draft (the specification).
   (define stated (metadata->elements (fml-map-metadata m)))
-  (for/fold ([sm stated]) ([(k v) (in-hash (syntax-elements m (hash-ref stated 'status "draft")))])
+  (for/fold ([sm stated]) ([(k v) (in-hash (syntax-elements m (hash-ref stated 'status (code:publication-status "draft"))))])
     (hash-set sm k v)))
 
 ;; syntax-elements : fml-map status -> jsexpr   the elements the map's declarations and groups state
@@ -60,7 +62,7 @@
     (for/fold ([h (hash)]) ([m (in-list (fml-conceptmap-mappings cm))])
       (hash-update h (cons (cm-mapping-source m) (cm-mapping-target m)) (lambda (l) (append l (list m))) '())))
   (hasheq 'resourceType "ConceptMap" 'id (fml-conceptmap-name cm) 'url (string-append "#" (fml-conceptmap-name cm))
-          'status "active"
+          'status (code:publication-status "active")
           'group (for/list ([(pair ms) (in-hash by-pair)])
                    (hasheq 'source (car pair) 'target (cdr pair)
                            'element (for/list ([m (in-list ms)])
@@ -68,15 +70,19 @@
                                               'target (list (hasheq 'code (cm-mapping-target-code m)
                                                                     'relationship (relationship-of (cm-mapping-op m))))))))))
 (define (relationship-of op)
-  (case op [("==" "=") "equivalent"] [("-" "~") "related-to"] [("<=" "<") "source-is-narrower-than-target"]
-           [(">=" ">") "source-is-broader-than-target"] [("!=") "not-related-to"] [else "related-to"]))
+  (case op
+    [("==" "=") (code:concept-map-relationship "equivalent")]
+    [("<=" "<") (code:concept-map-relationship "source-is-narrower-than-target")]
+    [(">=" ">") (code:concept-map-relationship "source-is-broader-than-target")]
+    [("!=") (code:concept-map-relationship "not-related-to")]
+    [else (code:concept-map-relationship "related-to")]))
 
 (define (group->jsexpr g)
   (drop-false
    (hasheq 'name (fml-group-name g)
            'extends (fml-group-extends g)
-           'typeMode (cond [(member "type+" (fml-group-flags g)) "type-and-types"]
-                           [(member "types" (fml-group-flags g)) "types"]
+           'typeMode (cond [(member "type+" (fml-group-flags g)) (code:map-group-type-mode "type-and-types")]
+                           [(member "types" (fml-group-flags g)) (code:map-group-type-mode "types")]
                            [else #f])
            'input (for/list ([p (in-list (fml-group-params g))])
                     (drop-false (hasheq 'name (fml-param-name p)
@@ -122,11 +128,11 @@
     (let ([tr (fml-target-transform t)])
       (cond
         [(not tr) (values #f #f)]
-        [(fml-literal? tr) (values "copy" (list (arg->parameter tr)))]
+        [(fml-literal? tr) (values (code:map-transform "copy") (list (arg->parameter tr)))]
         ;; a numeric or boolean literal is a copy of a typed value (as the reference writes it)
-        [(typed-literal? tr) (values "copy" (list (arg->parameter tr)))]
-        [(fml-fhirpath? tr) (values "evaluate" (list (arg->parameter tr)))]
-        [(fml-var? tr) (values "copy" (list (hasheq 'valueId (fml-var-name tr))))]
+        [(typed-literal? tr) (values (code:map-transform "copy") (list (arg->parameter tr)))]
+        [(fml-fhirpath? tr) (values (code:map-transform "evaluate") (list (arg->parameter tr)))]
+        [(fml-var? tr) (values (code:map-transform "copy") (list (hasheq 'valueId (fml-var-name tr))))]
         [(fml-invoke? tr) (values (fml-invoke-name tr) (parameters (fml-invoke-args tr)))]
         [else (values #f #f)])))
 
@@ -137,7 +143,7 @@
            'transform transform
            'parameter params
            'listMode (let ([ms (append (if (fml-target-list-mode t) (list (symbol->string (fml-target-list-mode t))) '())
-                                       (if (fml-target-share t) (list "share") '()))])
+                                       (if (fml-target-share t) (list (code:map-target-list-mode "share")) '()))])
                        (and (pair? ms) ms))
            'listRuleId (let ([id (fml-target-share t)]) (and (string? id) id)))))
 
@@ -217,7 +223,7 @@
 (define (structuremap->fml sm)
   (fml-map (jref sm 'url) (jref sm 'name) (elements->metadata sm)
            (for/list ([s (in-list (jlist sm 'structure))])
-             (fml-use (jref s 'url) (jref s 'alias) (string->symbol (jref s 'mode "source"))))
+             (fml-use (jref s 'url) (jref s 'alias) (string->symbol (jref s 'mode (code:map-model-mode "source")))))
            (filter string? (jlist sm 'import))
            (for/list ([c (in-list (jlist sm 'const))] #:when (and (string? (jref c 'name)) (string? (jref c 'value))))
              (cons (jref c 'name) (fp-of (jref c 'value))))
@@ -233,19 +239,26 @@
                     (cm-mapping (jref g 'source) (jref e 'code) (op-of (or (jref t 'relationship) (jref t 'equivalence)))
                                 (jref g 'target) (jref t 'code)))))
 (define (op-of rel)
-  (case rel
-    [("equivalent" "equal") "=="]
-    [("source-is-narrower-than-target" "wider" "subsumes") "<="]
-    [("source-is-broader-than-target" "narrower" "specializes") ">="]
-    [("not-related-to" "disjoint" "unmatched") "!="]
-    [else "-"]))
+  (match rel
+    [(or (code:concept-map-relationship "equivalent")
+         (r4:code:concept-map-equivalence "equivalent") (r4:code:concept-map-equivalence "equal")) "=="]
+    [(or (code:concept-map-relationship "source-is-narrower-than-target")
+         (r4:code:concept-map-equivalence "wider") (r4:code:concept-map-equivalence "subsumes")) "<="]
+    [(or (code:concept-map-relationship "source-is-broader-than-target")
+         (r4:code:concept-map-equivalence "narrower") (r4:code:concept-map-equivalence "specializes")) ">="]
+    [(or (code:concept-map-relationship "not-related-to")
+         (r4:code:concept-map-equivalence "disjoint") (r4:code:concept-map-equivalence "unmatched")) "!="]
+    [_ "-"]))
 
 (define (group<-jsexpr g)
   (fml-group (jref g 'name)
              (for/list ([i (in-list (jlist g 'input))])
-               (fml-param (string->symbol (jref i 'mode "source")) (jref i 'name) (jref i 'type)))
+               (fml-param (string->symbol (jref i 'mode (code:map-input-mode "source"))) (jref i 'name) (jref i 'type)))
              (jref g 'extends)
-             (case (jref g 'typeMode) [("types") '("types")] [("type-and-types") '("type+")] [else '()])
+             (match (jref g 'typeMode)
+               [(code:map-group-type-mode "types") '("types")]
+               [(code:map-group-type-mode "type-and-types") '("type+")]
+               [_ '()])
              (map rule<-jsexpr (jlist g 'rule))))
 
 ;; rule<-jsexpr : rule -> fml-rule   The reference implementation writes the simple form
@@ -261,7 +274,7 @@
   (define simple-form?
     (match (list sources targets dependents nested)
       [(list (list (struct* fml-source ([element (? string?)] [variable (? string? v)])))
-             (list (struct* fml-target ([element (? string?)] [variable v] [transform (fml-invoke "create" '())])))
+             (list (struct* fml-target ([element (? string?)] [variable v] [transform (fml-invoke (code:map-transform "create") '())])))
              '() '())
        #t]
       [_ #f]))
@@ -321,24 +334,25 @@
   ;; a parameter as an invocation argument (`argument`), except the expression of `evaluate`, its
   ;; last parameter: a valueString that is FHIRPath
   (define (arg p last?)
-    (if (and last? (equal? tr "evaluate") (jref p 'valueString))
+    (if (and last? (equal? tr (code:map-transform "evaluate")) (jref p 'valueString))
         (fml-fhirpath (parse-fhirpath (jref p 'valueString)))
         (argument p)))
   (define transform
     (cond
       [(not tr) #f]
-      [(and (equal? tr "copy") (= 1 (length ps)) (jref (car ps) 'valueId)) => fml-var]
-      [(and (equal? tr "copy") (= 1 (length ps)) (jref (car ps) 'valueString)) => fml-literal]
-      [(and (equal? tr "copy") (= 1 (length ps))) (fml-fhirpath (parse-fhirpath (parameter-text (car ps))))]
+      [(and (equal? tr (code:map-transform "copy")) (= 1 (length ps)) (jref (car ps) 'valueId)) => fml-var]
+      [(and (equal? tr (code:map-transform "copy")) (= 1 (length ps)) (jref (car ps) 'valueString)) => fml-literal]
+      [(and (equal? tr (code:map-transform "copy")) (= 1 (length ps))) (fml-fhirpath (parse-fhirpath (parameter-text (car ps))))]
       ;; `(expression)`; an expression that is one string literal is that literal, as the parser
       ;; reads `= ('draft')` (HL7's own example map writes its constants so)
-      [(and (equal? tr "evaluate") (= 1 (length ps)) (jref (car ps) 'valueString))
+      [(and (equal? tr (code:map-transform "evaluate")) (= 1 (length ps)) (jref (car ps) 'valueString))
        => (lambda (s)
             (define ast (parse-fhirpath s))
             (if (and (fp-lit? ast) (string? (fp-lit-value ast))) (fml-literal (fp-lit-value ast)) (fml-fhirpath ast)))]
       [else (fml-invoke tr (for/list ([p (in-list ps)] [i (in-naturals 1)]) (arg p (= i (length ps)))))]))
-  (define share (and (member "share" (jlist t 'listMode)) (or (jref t 'listRuleId) #t)))
-  (define mode (for/or ([m (in-list (jlist t 'listMode))]) (and (member m '("first" "last" "single")) (string->symbol m))))
+  (define share (and (member (code:map-target-list-mode "share") (jlist t 'listMode)) (or (jref t 'listRuleId) #t)))
+  (define mode (for/or ([m (in-list (jlist t 'listMode))]) (and (member m (list (code:map-target-list-mode "first") (code:map-target-list-mode "last")
+                                                                   (code:map-target-list-mode "single"))) (string->symbol m))))
   (fml-target (jref t 'context) (jref t 'element) transform (jref t 'variable) share mode))
 
 (module+ test
