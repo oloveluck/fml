@@ -25,13 +25,15 @@
         `(("value" . ,value)
           ("reference" . "an element named reference: what fits a primitive from an object")
           ("match" . "the name of $translate's output part")
-          ("0" . "a hexadecimal digit written before another")))
+          ("0" . "a hexadecimal digit written before another")
+          ("xml" . "a format escape() writes to, the specification's word for it")))
   (held "check.rkt"
         '(("0" . "a FHIR version's minor number") ("4" . "a FHIR version's major number")))
   (held "operations.rkt" '(("source" . "the name of $transform's input")))
   (held "schema.rkt"
         '(("id" . "the name of FHIR's id primitive type") ("uuid" . "the name of FHIR's uuid primitive type")
-          ("url" . "the name of FHIR's url primitive type")))
+          ("url" . "the name of FHIR's url primitive type")
+          ("markdown" . "the name of FHIR's markdown primitive type")))
   (held "workspace.rkt"
         '(("transform" . "the name of a run's kind")
           ("source" . "a column of a run's table") ("target" . "a column of a run's table")
