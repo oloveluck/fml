@@ -45,8 +45,8 @@ back as text (@secref["structuremap"]).}]
 @section[#:tag "first"]{A first example}
 
 @bold{1. Install} the tools as the @hyperlink["https://oloveluck.github.io/fhir/"]{family's front
-page} describes. The command is then @tt{fml}. (With the
-packages installed from source, @tt{raco fml} is the same command.)
+page} describes. The command is then @tt{fml}. (With the packages installed in Racket,
+@tt{raco fml} is the same command.)
 
 @bold{2. Have something to convert.} Here it is the answers to a two-question form, as FHIR records
 them: a @italic{QuestionnaireResponse}, with one @tt{item} per question. Each item names its question
@@ -114,7 +114,8 @@ $ fml qr2pat.map --transform qr.json
 That is the target: a Patient with the two values the rules wrote. Add @c{--indent} to have it
 laid out over several lines.
 
-@bold{6. Make a mistake.} Write @tt{tgt.gendr} in the first rule and check again:
+@bold{6. Make a mistake.} Copy the map to @tt{bad.map}, write @tt{tgt.gendr} in its first rule, and check
+that:
 
 @verbatim|{
 $ fml check bad.map
@@ -174,7 +175,8 @@ is where a run starts.}]
 
 A rule has a left side that reads the source and, after @c{->}, a right side that writes the
 target. It ends with a semicolon, and may carry a name in double quotes before it. Here is a map
-with most of what a rule can do, a blood-pressure reading from a form:
+with most of what a rule can do, a blood-pressure reading from a form. Put it under the header above,
+in one file, @tt{intake.map}:
 
 @verbatim|{group BpIntake(source src : QuestionnaireResponse, target tgt : Observation) {
   src -> tgt.status = 'final' "status";
@@ -213,8 +215,13 @@ Observation's value likewise. In a map you write just @tt{value}: reading takes 
 there, and writing picks the name from the kind of value, so the quantity above lands in
 @tt{valueQuantity}.}]
 
-Over a response whose subject is @tt{Patient/p1} and whose @tt{systolic} item is answered
-@tt{120}, the map gives this (the middle is left out here):
+Save a form to run it over as @tt{response.json}:
+
+@verbatim|{{"resourceType": "QuestionnaireResponse", "status": "completed",
+ "subject": {"reference": "Patient/p1"},
+ "item": [{"linkId": "systolic", "answer": [{"valueInteger": 120}]}]}}|
+
+The map gives this (the component's code is left out here):
 
 @verbatim|{
 $ fml intake.map --transform response.json --indent
@@ -285,18 +292,18 @@ otherwise add its own.}
 @item{An element whose name is also a word of the language is written in backticks:
 @c|{src.`group`}|.}]
 
-@subsection{Two things that catch newcomers}
+@subsection{A code is not a coding}
 
-@itemlist[
-@item{@bold{A code is not a coding.} A form answers a coded question with a small object, a system
-and a code. A Patient's @tt{gender} holds only the code. Assign the object and the run stops, with
-the part to use:
+This one catches most newcomers. A form answers a coded question with a small object, a system and a
+code. A Patient's @tt{gender} holds only the code. Assign the object and the run stops, with the part
+to use. Here @tt{coding.map} is the first example with @c{(item.answer.value)} for the gender:
+
 @verbatim|{
-coding.map:9:5: fml transform error: Rule "gender": `tgt.gender` is a code, but the rule assigns an object {code}: assign its `code`, `(a.value.code)`
-}|}
-@item{@bold{@tt{as} inside FHIRPath.} In a rule, @tt{as} always names something, so FHIRPath's own
-@tt{as} operator cannot be written inside the parentheses. Use the function form,
-@c{(v.as(Quantity))}.}]
+$ fml coding.map --transform qr.json
+coding.map:8:3: fml transform error: Rule "gender": `tgt.gender` is a code, but the rule assigns an object {code}: assign its `code`, `(item.answer.value.code)`
+ 8 |   src.item as item where (linkId = 'gender') -> tgt.gender = (item.answer.value) "gender";
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+}|
 
 @subsection[#:tag "older"]{Maps written the older way}
 
@@ -330,11 +337,11 @@ the rule:
 @item{a value of a kind the element cannot hold;}
 @item{a call to a group that does not exist, or with the wrong number of inputs;}
 @item{a required target element that no rule writes. This one is a warning, since another map may
-fill it in:
+fill it in. This is @tt{intake.map} without its @c{"code"} rule:
 @verbatim|{
 $ fml check nocode.map
-nocode.map:7:1: fml check warning: Observation.code is required (min 1) but no rule of BpIntake assigns it
- 7 | group BpIntake(source src : QuestionnaireResponse, target tgt : Observation) {
+nocode.map:8:1: fml check warning: Observation.code is required (min 1) but no rule of BpIntake assigns it
+ 8 | group BpIntake(source src : QuestionnaireResponse, target tgt : Observation) {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 nocode.map: 1 finding
 }|}
@@ -413,11 +420,21 @@ it like any other.
 @subsection[#:tag "intake"]{A worked example}
 
 A clinic's front desk records blood-pressure readings on an intake form of its own design. The
-clinic's record keeps them as Observations that must meet its screening profile. One project,
-@tt{fhir-examples/examples/intake-maps}, holds the two shapes, the map between them and an example
-form.
+clinic's record keeps them as Observations that must meet its screening profile. Make a folder,
+@tt{intake/}, for the two shapes, the map between them and an example form.
 
-@bold{1. The shapes}, in FHIR Shorthand. The form is a logical model; the record is a profile of
+@bold{1. The project file}, @tt{intake/sushi-config.yaml}. Its @tt{canonical} is the start of every
+address the project defines:
+
+@verbatim|{id: example.intake
+canonical: http://example.org/intake
+name: IntakeMaps
+status: draft
+version: 0.1.0
+fhirVersion: 5.0.0}|
+
+@bold{2. The shapes}, in @hyperlink["https://oloveluck.github.io/fsh/"]{FHIR Shorthand},
+@tt{intake/IntakeForm.fsh}. The form is a logical model; the record is a profile of
 Observation; the last block is one filled-in form.
 
 @verbatim|{Logical: IntakeForm
@@ -445,7 +462,7 @@ Usage: #example
 * systolic = 120
 * diastolic = 80}|
 
-@bold{2. The map.} Its @tt{uses} lines name the two shapes by their addresses. Each rule reads one
+@bold{3. The map}, @tt{intake/IntakeToBP.map}. Its @tt{uses} lines name the two shapes by their addresses. Each rule reads one
 element of the form and writes the part of the Observation it feeds.
 
 @verbatim|{/// url = 'http://example.org/intake/StructureMap/IntakeToBP'
@@ -465,49 +482,47 @@ group IntakeToBP(source src : Intake, target tgt : BP) {
                         c.value = qty(v, 'mm[Hg]', 'http://unitsofmeasure.org', 'mm[Hg]') "diastolic";
 }}|
 
-@bold{3. Check everything at once.} @tt{fsh check}, the FHIR Shorthand tool's check, also
+@bold{4. Check everything at once.} @tt{fsh check}, the FHIR Shorthand tool's check, also
 checks every map in the project against the shapes beside it, converts the example form and
 validates the result against the profile:
 
-@verbatim{
-$ fsh check examples/intake-maps
+@verbatim|{
+$ fsh check intake
 fsh check: 1 example, 0 with errors; 0 errors, 0 warnings
-  canonical: http://example.org/intake (…/examples/intake-maps/sushi-config.yaml)
-}
+  canonical: http://example.org/intake (…/intake/sushi-config.yaml)
+}|
 
-Misspell an element, or leave out the rule for @tt{code}, and it says so at the line.
+Misspell an element in the map, or leave out its rule for @tt{code}, and it says so at the line.
 
 @subsection{From the command line}
 
 @tt{fml} needs to be told where your shapes are defined, since they are not part of FHIR.
-@c{--structures} names a file or a folder of StructureDefinitions as JSON. In the project above,
-@c{fsh .} writes them to @tt{fsh-generated/}:
-
-@verbatim|{
-$ fsh .
-  StructureDefinition-IntakeForm.json
-  StructureDefinition-ScreeningBP.json
-  IntakeForm-instance.json
-  StructureMap-instance.json
-  ImplementationGuide-example.intake.json
-fsh: wrote 5 artifact(s) to ./fsh-generated
-$ fml IntakeToBP.map --transform form.json --structures fsh-generated
-{"resourceType":"Observation","status":"final","code":{"coding":[{"system":"http://loinc.org","code":"85354-9","display":"Blood pressure panel"}]},"subject":{"reference":"Patient/p1"},"effectiveDateTime":"2024-03-01T09:00:00Z","component":[ … ]}
-}|
-
-The data says which shape it is in the same place a FHIR resource does:
+@c{--structures} names a file or a folder of StructureDefinitions as JSON. @c{fsh intake} writes
+them to @tt{intake/fsh-generated/}. A form to convert, @tt{form.json}, says which shape it is in the
+same place a FHIR resource does:
 
 @verbatim|{{"resourceType": "IntakeForm", "patientId": "p1", "measured": "2024-03-01T09:00:00Z",
  "systolic": 120, "diastolic": 80}}|
+
+@verbatim|{
+$ fsh intake
+  StructureDefinition-IntakeForm.json
+  StructureDefinition-ScreeningBP.json
+  IntakeForm-intake-1.json
+  StructureMap-IntakeToBP.json
+  ImplementationGuide-example.intake.json
+fsh: wrote 5 artifact(s) to intake/fsh-generated
+$ fml intake/IntakeToBP.map --transform form.json --structures intake/fsh-generated
+{"resourceType":"Observation","status":"final","code":{"coding":[{"system":"http://loinc.org","code":"85354-9","display":"Blood pressure panel"}]},"subject":{"reference":"Patient/p1"},"effectiveDateTime":"2024-03-01T09:00:00Z","component":[ … ]}
+}|
 
 @c{fml check} takes @c{--structures} too. Without it, a map over shapes the check cannot find
 gets no findings, because nothing can be decided about them.
 
 @subsection{As one package}
 
-@c{fsh examples/intake-maps --pack intake.tgz} packs both shapes and the map into one FHIR
-package, the file format FHIR definitions are published in. (It also writes the compiled files to
-the project's @tt{fsh-generated/} folder.) A program can then use the map by its address alone:
+@c{fsh intake --pack intake.tgz} packs both shapes and the map into one FHIR package, the file
+format FHIR definitions are published in. A Racket program can then use the map by its address alone:
 
 @racketblock[
 (require fml/registry fhir/sd/sd-index fhir/spec-package)
@@ -516,9 +531,8 @@ the project's @tt{fsh-generated/} folder.) A program can then use the map by its
   (to-bp form))                                (code:comment "the Observation")
 ]
 
-Over HTTP, a server generated from that package serves the same map as
-@tt{StructureMap/$transform}. The test that does all of this is
-@tt{fhir-examples/tests/intake-maps-test.rkt}.
+@tt{fhir-server serve-ig} serves a package's maps over HTTP, as @tt{StructureMap/$transform}. It
+converts FHIR resources; it does not yet take data in a shape of your own, such as this form.
 
 @section[#:tag "structuremap"]{The StructureMap, and back to text}
 
@@ -562,35 +576,35 @@ so.
 
 @subsection{Command line}
 
-This table is every form of the command.
-
 @tabular[#:style 'boxed #:sep @hspace[2]
 (list (list @c{fml map.map} "the StructureMap, as JSON")
       (list @c{fml map.map --transform src.json} "run the map over one piece of data; print the result")
       (list @c{  … --structures sds/} "where the definitions of your own shapes are (a file or a folder)")
       (list @c{  … --indent} "print the result over several lines")
-      (list @c{  … --fhir-version 6.0.0} "read and write as FHIR 4.0.1, 5.0.0 (unless said) or 6.0.0; check takes it too")
+      (list @c{  … --fhir-version 4.0.1} "read and write as FHIR 4.0.1, 5.0.0 (unless said) or 6.0.0-ballot4; check takes it too")
       (list @c{fml check map.map} "the map against its shapes")
       (list @c{  … --structures sds/} "as above")
       (list @c{  … --examples ex/} "convert each example and validate the result")
       (list @c{  … --profile sd.json} "hold the results to a profile: a JSON file, FHIR Shorthand, or an address; repeat it")
-      (list @c{fml --decompile sm.json} "a StructureMap resource as text")
-      (list @c{raco fml --parse-corpus dir/} @elem{read every @tt{.map} under a folder and write each back; for testing the tool on a collection})
-      (list @c{raco fml --tck} "the test collections, with the scores they must not fall below"))]
+      (list @c{fml --decompile sm.json} "a StructureMap resource as text"))]
 
 @c{--format text|json|outcome} chooses how problems are reported: as text for a person, or as JSON
 or a FHIR OperationOutcome for a program. The command ends with status 0 when all is well, 1 on an
-error in a map or a fall in a test score, and 2 when it was called wrongly or a file could not be
-read. A file is read the same with or without a @tt{#lang fml} first line.
+error in a map, and 2 when it was called wrongly or a file could not be read. A file is read the same with or without a @tt{#lang fml} first line.
 
 Giving a map data of the wrong type is refused before any rule runs:
 
 @verbatim|{
 $ fml qr2pat.map --transform obs.json
 qr2pat.map:7:1: fml transform error: the source is of type Observation, but group main takes src : QuestionnaireResponse
+ 7 | group main(source src : QuestionnaireResponse, target tgt : Patient) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 }|
 
 @subsection[#:tag "module"]{As a module, from Racket}
+
+The rest of this section needs Racket, with the packages installed as the
+@hyperlink["https://oloveluck.github.io/fhir/"]{front page} describes.
 
 Put @tt{#lang fml} on the first line of a map and the file is a Racket module, so a program can
 require it and call it. The map is checked when the program is built: a misspelt element stops the
@@ -746,9 +760,9 @@ it) and completes names and keywords. It treats the maps in the same folder as o
 @hyperlink["https://oloveluck.github.io/fhir/fhir-mcp/index.html"]{fhir-mcp} workspace a map is
 checked as it is written. @tt{run} converts every piece of data of the map's source type and
 validates each result; @tt{explain} converts one and traces each problem to the rule that wrote
-the element. The repository's @tt{guide.md} is the language written for an agent to read (fhir-mcp
-serves it as @tt{learn://fml}), and @tt{.claude/skills/fml} is the same workflow for an agent using
-the command line.}]
+the element. @tt{fhir guide fml} prints the language written for an agent to read, which fhir-mcp
+serves as @tt{learn://fml}. The repository's @tt{.claude/skills/fml} is the workflow for an agent
+using the command line.}]
 
 For someone building on these: the editor support is the module @tt{fml/support} (a
 @tt{fhir/lang/support} value, which the language server loads by name), and the workspace support
@@ -761,14 +775,14 @@ is @racketmodname[fml/workspace].
 and leaves its inputs "to be documented". The check reports a rule that uses it, with the list of
 the ones there are. Date arithmetic is written in FHIRPath: @c{(d + 5 days)}.}
 @item{@bold{One version of FHIR at a time.} A run reads and writes one FHIR version: R5 at the
-command line unless @tt{--fhir-version 4.0.1}, @tt{5.0.0} or @tt{6.0.0} says another, a workspace's
+command line unless @tt{--fhir-version} says another (4.0.1 or 6.0.0-ballot4), a workspace's
 own version in a workspace, and in a Racket program the version whose types it loaded (R5's when
 it loaded none). Data from another version is read as far as it fits, and the run names each value
 it could not read. An element the version lacks (R4's @tt{Composition.code} under R5) is not an
 element. A map that names another version than the one in force
 (@c{uses "…/Patient|4.0.1"} under R5) is checked and run against the type of that name in force,
-and the check says so in a warning. R6 is FHIR's ballot (6.0.0-ballot4): no published map is
-written for it, so it is held here by this package's own tests.}
+and the check says so in a warning. R6 is still being balloted, and no published map is written for
+it.}
 @item{@bold{A condition that finds several things does not hold.} A @tt{where} or @tt{check} holds
 when its FHIRPath gives @tt{true}, or one thing that is not a Boolean. It does not hold when it
 gives @tt{false}, nothing, or several things.}
@@ -787,7 +801,6 @@ the import that was not found.}
 @item{@bold{Only @tt{share} among the target list modes has an effect.} Of the words that can
 follow a target (@tt{first}, @tt{last}, @tt{share}, @tt{single}), only @tt{share} changes what a
 run does. The others are kept in the StructureMap and otherwise ignored.}
-@item{@bold{@tt{as} in FHIRPath} must be written as the function @c{.as(Type)} inside a map.}
 @item{@bold{What cannot be decided is not reported.} The check says nothing about a type whose
 definition it cannot find, so a clean check of a map over your own shapes means something only
 when their definitions were given.}]
@@ -826,11 +839,12 @@ system, a coded concept, and a number with a unit.}
 @item{@bold{Package}: a file of published FHIR definitions (@tt{.tgz}).}
 @item{@bold{FHIR Shorthand} (FSH): the language profiles and logical models are usually written
 in. It is the @hyperlink["https://oloveluck.github.io/fsh/"]{fsh} package of this family.}
-@item{@bold{R4}, @bold{R5}: versions of FHIR. R5 is the newer.}]
+@item{@bold{R4}, @bold{R5}, @bold{R6}: versions of FHIR. R4 is the one most systems use; R6 is still
+being balloted.}]
 
 @section{How it is tested}
 
-Against maps other people published, not only its own examples:
+Against maps other people published:
 
 @itemlist[
 @item{HL7's mapping test cases: all 6 that can be run here give the expected result, and all 15
@@ -847,19 +861,12 @@ ships.}
 @item{The check finds nothing wrong in 55 of the 58. The other three have real mistakes: two use
 elements FHIR R5 dropped, one misspells a name.}
 @item{The 332 maps HL7 wrote to convert between FHIR R3 and R4 are all read and written back.}
-@item{The parser that reads a map is written by hand. The grammar is also kept as a port of HL7's
-published grammar file, and a test asks both about every one of those maps and about tens of
-thousands of short texts, right and wrong: they read the same thing, or refuse at the same word.
-The tokenizer is written by hand too, and is held the same way to the published token rules, over
-every string of up to four characters among others: the same words at the same places.}
-@item{HL7's own grammar file is given to ANTLR, the tool it is written for, and ANTLR's parser is
-asked about forty thousand texts beside this one: every map it reads is read here and grouped the
-same way. Where this package reads more, because the specification's text writes things the
-grammar file does not, each such text is told by the form it uses.}]
+@item{HL7's own grammar for the language, run by the tool it is written for (ANTLR), is asked about
+forty thousand texts beside this parser: every map it reads is read here and grouped the same way.}]
 
 The repository's @tt{TESTING.md} has the full table and names every difference. To run the tests
-yourself, install the family from source as the
-@hyperlink["https://oloveluck.github.io/fhir/"]{front page} describes; then, in this repository,
+yourself, install the family in Racket as the
+@hyperlink["https://oloveluck.github.io/fhir/"]{front page} describes. Then, in this repository,
 @c{raco test .} runs the unit tests and @c{raco fml --tck} runs the collections above.
 
 @section{Reference}

@@ -172,11 +172,11 @@ time (a `check` that does not hold, `only_one` over several elements, a `cast` t
 convert) is reported at its line too.
 
 ## Running it
-**Command line.** `raco fml` (the standalone build's `fml` takes the same arguments):
+**Command line.** `raco fml` (the downloaded `fml` takes the same arguments):
 ```
 raco fml map.map                                   # the StructureMap, as JSON
 raco fml map.map --transform source.json           # run it over one resource; the target JSON
-raco fml map.map --transform source.json --fhir-version 6.0.0   # read and written as FHIR 4.0.1, 5.0.0 (unless said) or 6.0.0
+raco fml map.map --transform source.json --fhir-version 6.0.0   # read and written as FHIR 4.0.1, 5.0.0 (unless said) or 6.0.0-ballot4
 raco fml map.map --transform source.json --structures sds/   # over logical models: their StructureDefinitions
 raco fml check map.map --structures sds/ --examples ex/ --profile profile.json   # check; transform and validate
 raco fml --decompile StructureMap.json             # a StructureMap resource as the mapping language

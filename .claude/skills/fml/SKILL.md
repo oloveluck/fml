@@ -9,7 +9,7 @@ Read [`guide.md`](../../../guide.md) first: the language in brief, a checked che
 example, what the checker reports, and the common problems (that guide is what fhir-mcp serves as
 `learn://fml`). This skill is the workflow around it: the commands, the loop, and the Racket API.
 
-`fml` and `raco fml` are the same tool (the standalone build is `dist/bin/fml`).
+`fml` (the downloaded tool) and `raco fml` (with Racket) are the same command.
 
 ## The loop
 1. **Check against the structures.** `raco fml check map.map` reports, at each rule's line, an
@@ -44,7 +44,7 @@ example, what the checker reports, and the common problems (that guide is what f
 ```
 cd tests/vendor/matchbox/tutorial/step1
 raco fml map/step1.map --transform source/source1.json --structures logical
-{"a":"step1-demo","resourceType":"TRight"}
+{"resourceType":"TRight","a":"step1-demo"}
 ```
 
 **The StructureMap form.** `raco fml map.map` prints the StructureMap; a StructureMap `.json` is

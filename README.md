@@ -11,6 +11,10 @@ that to the target". This package checks a map against the two shapes, runs it o
 reports a mistake at its line.
 
 ```
+$ cat qr.json
+{"resourceType": "QuestionnaireResponse", "status": "completed",
+ "item": [{"linkId": "gender", "answer": [{"valueCoding": {"code": "female"}}]}]}
+
 $ cat qr2pat.map
 /// url = 'http://example.org/StructureMap/qr2patient'
 /// name = 'QR2Patient'

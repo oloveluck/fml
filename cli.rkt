@@ -17,7 +17,8 @@
 ;;;   raco fml --tck                              run the vendored corpora (fhir-test-cases, matchbox, tutorial)
 ;;; Exit codes: 0 ok · 1 FML error / regression · 2 usage.
 
-(require json racket/string
+(require (only-in fhir/subcommands run-from-source)
+         json racket/string
          (only-in fhir/release release-of)
          (only-in racket/file file->string)
          (only-in fhir/serialize/fhir-json fhir-json->string)
@@ -34,6 +35,7 @@
          (only-in fhir/diagnostic diagnostic diagnostic-loc loc loc-source emit-diagnostics format-flag
                   exn:fail:diagnostic? exn:fail:diagnostic-diagnostic)
          (only-in fhir/serialize/from-json from-json)
+         (only-in fhir/model/registry type-registered?)
          (only-in fhir/serialize/lenient lenient-drops drops-message)
          (only-in fhir/data-source current-data-source)
          (only-in fml/registry structures-source)
@@ -90,6 +92,11 @@
   (parameterize ([current-data-source (structures-source structures)])
     (uses-types m)
     (define src (call-with-input-file src-file read-json))
+    (define type (and (hash? src) (hash-ref src 'resourceType #f)))
+    (when (and (string? type) (not (type-registered? (string->symbol type))))
+      (eprintf "~a: `~a` is not a FHIR type, and nothing here defines it~a\n" src-file type
+               (if structures (format " (looked in ~a)" structures) " (--structures names the file or folder that does)"))
+      (exit 1))
     (define r (from-json src #:lenient? #t))
     (unless (ok? r) (eprintf "~a: ~a\n" src-file (validation-error-message (err-error r))) (exit 1))
     ;; what the lenient read left out is said: the map never sees it
@@ -141,7 +148,7 @@
 ;; parse-corpus-dir : path-string -> void   every .map under dir parses, and is written back in the
 ;; specified language (print.rkt's laws); the failures, the counts; exit 1 on any
 (define (parse-corpus-dir dir)
-  (define (harness name) (dynamic-require 'fml/tests/matchbox-harness name))
+  (define (harness name) (run-from-source "fml --parse-corpus" 'fml/tests/matchbox-harness name))
   (define (report t what)
     (for ([f (in-list ((harness 'tally-failures) t))]) (printf "  FAIL ~a: ~a\n" (car f) (cadr f)))
     (printf "~a: ~a/~a maps ~a\n" dir ((harness 'tally-passed) t) ((harness 'tally-total) t) what)
@@ -179,7 +186,7 @@
   (cond
     [(ormap (lambda (a) (member a '("-h" "--help"))) args) (usage 0)]
     [(null? args) (usage)]
-    [(equal? (car args) "--tck") (dynamic-require '(submod fml/tests/run main) #f)]
+    [(equal? (car args) "--tck") (run-from-source "fml --tck" '(submod fml/tests/run main))]
     [(and (equal? (car args) "--parse-corpus") (= (length args) 2)) (parse-corpus-dir (cadr args))]
     [(and (equal? (car args) "--decompile") (= (length args) 2)) (decompile-file (cadr args))]
     [(and (equal? (car args) "check") (pair? (cdr args)) (not (regexp-match? #rx"^-" (cadr args))))
