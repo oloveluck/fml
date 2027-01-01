@@ -45,7 +45,8 @@ back as text (@secref["structuremap"]).}]
 @section[#:tag "first"]{A first example}
 
 @bold{1. Install} the tools as the @hyperlink["https://oloveluck.github.io/fhir/"]{family's front
-page} describes. The command is then @tt{raco fml} (or @tt{fml}, if you built the standalone tools).
+page} describes. The command is then @tt{fml}. (With the
+packages installed from source, @tt{raco fml} is the same command.)
 
 @bold{2. Have something to convert.} Here it is the answers to a two-question form, as FHIR records
 them: a @italic{QuestionnaireResponse}, with one @tt{item} per question. Each item names its question
@@ -97,7 +98,7 @@ about.}]
 @bold{4. Check it.} The check compares the map with the two shapes, without any data:
 
 @verbatim{
-$ raco fml check qr2pat.map
+$ fml check qr2pat.map
 qr2pat.map: 0 findings
 }
 
@@ -106,7 +107,7 @@ No findings means every element the map names exists, and every value fits where
 @bold{5. Run it} over the form:
 
 @verbatim|{
-$ raco fml qr2pat.map --transform qr.json
+$ fml qr2pat.map --transform qr.json
 {"resourceType":"Patient","gender":"female","birthDate":"1980-02-03"}
 }|
 
@@ -116,7 +117,7 @@ laid out over several lines.
 @bold{6. Make a mistake.} Write @tt{tgt.gendr} in the first rule and check again:
 
 @verbatim|{
-$ raco fml check bad.map
+$ fml check bad.map
 bad.map:8:49: fml check error: `gendr` is not an element of Patient (did you mean `gender`?)
  8 |   src.item as item where (linkId = 'gender') -> tgt.gendr = (item.answer.value.code) "gender";
    |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -131,7 +132,7 @@ FHIR tool will accept. So check, then run.
 @italic{StructureMap}, the FHIR resource that holds a map as data:
 
 @verbatim|{
-$ raco fml qr2pat.map
+$ fml qr2pat.map
 {"group":[{"input":[{"mode":"source","name":"src","type":"QuestionnaireResponse"}, … ],
  "name":"QR2Patient","resourceType":"StructureMap","status":"draft", … }
 }|
@@ -216,7 +217,7 @@ Over a response whose subject is @tt{Patient/p1} and whose @tt{systolic} item is
 @tt{120}, the map gives this (the middle is left out here):
 
 @verbatim|{
-$ raco fml intake.map --transform response.json --indent
+$ fml intake.map --transform response.json --indent
 {
   "resourceType": "Observation",
   "status": "final",
@@ -306,7 +307,7 @@ block. All of these are read and run. The check points out the ones the specific
 has, as warnings:
 
 @verbatim|{
-$ raco fml check old.map
+$ fml check old.map
 old.map:8:20: fml check warning: `where linkId = 'gender'`: the specification writes the expression in parentheses — `where (linkId = 'gender')`
  8 |   src.item as item where linkId = 'gender' -> tgt.gender = (item.answer.value.code) "gender";
    |                    ^^^^^^^^^^^^^^^^^^^^^^^
@@ -316,7 +317,7 @@ old.map: 1 finding
 @section[#:tag "checking"]{Checking a map}
 
 A map can be wrong in two ways: it can disagree with the shapes it converts between, or it can
-produce a result that is not valid. @tt{raco fml check} looks for both.
+produce a result that is not valid. @tt{fml check} looks for both.
 
 @subsection{Against the two shapes}
 
@@ -331,7 +332,7 @@ the rule:
 @item{a required target element that no rule writes. This one is a warning, since another map may
 fill it in:
 @verbatim|{
-$ raco fml check nocode.map
+$ fml check nocode.map
 nocode.map:7:1: fml check warning: Observation.code is required (min 1) but no rule of BpIntake assigns it
  7 | group BpIntake(source src : QuestionnaireResponse, target tgt : Observation) {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -364,7 +365,7 @@ first example's form as @tt{ann.json}, and a second, @tt{bo.json}, where the gen
 text rather than chosen from a list:
 
 @verbatim|{
-$ raco fml check qr2pat.map --examples forms/ --profile fsh/
+$ fml check qr2pat.map --examples forms/ --profile fsh/
 qr2pat.map:8:49: fml validate error: forms/bo.json: Patient.gender: minimum required = 1, but found 0 (the rule here wrote nothing: its source matched, but `(item.answer.value.code)` was empty for {"answer":[{"valueString":"male"}],"linkId":"gender"})
  8 |   src.item as item where (linkId = 'gender') -> tgt.gender = (item.answer.value.code) "gender";
    |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -396,7 +397,7 @@ One more thing can hide data from a map. A value that is not valid FHIR, such as
 @tt{01/05/1950}, cannot be read at all, so no rule sees it. The run says so:
 
 @verbatim|{
-$ raco fml qr2pat.map --transform cy.json
+$ fml qr2pat.map --transform cy.json
 cy.json: warning: item[1].answer[0].valueDate ("01/05/1950") not read: not a valid value, or not an element of QuestionnaireResponse in FHIR R5
 {"resourceType":"Patient","gender":"male"}
 }|
@@ -464,12 +465,12 @@ group IntakeToBP(source src : Intake, target tgt : BP) {
                         c.value = qty(v, 'mm[Hg]', 'http://unitsofmeasure.org', 'mm[Hg]') "diastolic";
 }}|
 
-@bold{3. Check everything at once.} @tt{raco fsh check}, the FHIR Shorthand tool's check, also
+@bold{3. Check everything at once.} @tt{fsh check}, the FHIR Shorthand tool's check, also
 checks every map in the project against the shapes beside it, converts the example form and
 validates the result against the profile:
 
 @verbatim{
-$ raco fsh check examples/intake-maps
+$ fsh check examples/intake-maps
 fsh check: 1 example, 0 with errors; 0 errors, 0 warnings
   canonical: http://example.org/intake (…/examples/intake-maps/sushi-config.yaml)
 }
@@ -478,18 +479,19 @@ Misspell an element, or leave out the rule for @tt{code}, and it says so at the 
 
 @subsection{From the command line}
 
-@tt{raco fml} needs to be told where your shapes are defined, since they are not part of FHIR.
+@tt{fml} needs to be told where your shapes are defined, since they are not part of FHIR.
 @c{--structures} names a file or a folder of StructureDefinitions as JSON. In the project above,
-@c{raco fsh .} writes them to @tt{fsh-generated/}:
+@c{fsh .} writes them to @tt{fsh-generated/}:
 
 @verbatim|{
-$ raco fsh .
+$ fsh .
   StructureDefinition-IntakeForm.json
   StructureDefinition-ScreeningBP.json
   IntakeForm-instance.json
   StructureMap-instance.json
-fsh: wrote 4 artifact(s) to ./fsh-generated
-$ raco fml IntakeToBP.map --transform form.json --structures fsh-generated
+  ImplementationGuide-example.intake.json
+fsh: wrote 5 artifact(s) to ./fsh-generated
+$ fml IntakeToBP.map --transform form.json --structures fsh-generated
 {"resourceType":"Observation","status":"final","code":{"coding":[{"system":"http://loinc.org","code":"85354-9","display":"Blood pressure panel"}]},"subject":{"reference":"Patient/p1"},"effectiveDateTime":"2024-03-01T09:00:00Z","component":[ … ]}
 }|
 
@@ -498,12 +500,12 @@ The data says which shape it is in the same place a FHIR resource does:
 @verbatim|{{"resourceType": "IntakeForm", "patientId": "p1", "measured": "2024-03-01T09:00:00Z",
  "systolic": 120, "diastolic": 80}}|
 
-@c{raco fml check} takes @c{--structures} too. Without it, a map over shapes the check cannot find
+@c{fml check} takes @c{--structures} too. Without it, a map over shapes the check cannot find
 gets no findings, because nothing can be decided about them.
 
 @subsection{As one package}
 
-@c{raco fsh examples/intake-maps --pack intake.tgz} packs both shapes and the map into one FHIR
+@c{fsh examples/intake-maps --pack intake.tgz} packs both shapes and the map into one FHIR
 package, the file format FHIR definitions are published in. (It also writes the compiled files to
 the project's @tt{fsh-generated/} folder.) A program can then use the map by its address alone:
 
@@ -525,15 +527,15 @@ than text. It is what a FHIR server stores and what tools pass to each other. Yo
 the text; the StructureMap is made from it when needed.
 
 @itemlist[
-@item{@c{raco fml map.map} prints the StructureMap as JSON.}
+@item{@c{fml map.map} prints the StructureMap as JSON.}
 @item{A StructureMap @tt{.json} file can be given wherever a @tt{.map} file can: to run it, or to
 check it.}
-@item{@c{raco fml --decompile StructureMap.json} writes a StructureMap as text, so a map you
+@item{@c{fml --decompile StructureMap.json} writes a StructureMap as text, so a map you
 received as a resource can be read and edited:}]
 
 @verbatim|{
-$ raco fml qr2pat.map > sm.json
-$ raco fml --decompile sm.json
+$ fml qr2pat.map > sm.json
+$ fml --decompile sm.json
 /// url = 'http://example.org/StructureMap/qr2patient'
 /// name = 'QR2Patient'
 /// status = 'draft'
@@ -563,16 +565,16 @@ so.
 This table is every form of the command.
 
 @tabular[#:style 'boxed #:sep @hspace[2]
-(list (list @c{raco fml map.map} "the StructureMap, as JSON")
-      (list @c{raco fml map.map --transform src.json} "run the map over one piece of data; print the result")
+(list (list @c{fml map.map} "the StructureMap, as JSON")
+      (list @c{fml map.map --transform src.json} "run the map over one piece of data; print the result")
       (list @c{  … --structures sds/} "where the definitions of your own shapes are (a file or a folder)")
       (list @c{  … --indent} "print the result over several lines")
       (list @c{  … --fhir-version 6.0.0} "read and write as FHIR 4.0.1, 5.0.0 (unless said) or 6.0.0; check takes it too")
-      (list @c{raco fml check map.map} "the map against its shapes")
+      (list @c{fml check map.map} "the map against its shapes")
       (list @c{  … --structures sds/} "as above")
       (list @c{  … --examples ex/} "convert each example and validate the result")
       (list @c{  … --profile sd.json} "hold the results to a profile: a JSON file, FHIR Shorthand, or an address; repeat it")
-      (list @c{raco fml --decompile sm.json} "a StructureMap resource as text")
+      (list @c{fml --decompile sm.json} "a StructureMap resource as text")
       (list @c{raco fml --parse-corpus dir/} @elem{read every @tt{.map} under a folder and write each back; for testing the tool on a collection})
       (list @c{raco fml --tck} "the test collections, with the scores they must not fall below"))]
 
@@ -584,7 +586,7 @@ read. A file is read the same with or without a @tt{#lang fml} first line.
 Giving a map data of the wrong type is refused before any rule runs:
 
 @verbatim|{
-$ raco fml qr2pat.map --transform obs.json
+$ fml qr2pat.map --transform obs.json
 qr2pat.map:7:1: fml transform error: the source is of type Observation, but group main takes src : QuestionnaireResponse
 }|
 
@@ -611,7 +613,7 @@ itself (@c{racket qr2pat.map}) prints the StructureMap.
 
 @itemlist[
 @item{@racket[#:validate] checks the result and raises an error that names the rule, as
-@c{raco fml check --examples} does. Give it @racket[#t] for FHIR's own rules, or a profile: its
+@c{fml check --examples} does. Give it @racket[#t] for FHIR's own rules, or a profile: its
 address, a folder of FHIR Shorthand, a StructureDefinition, or a list of these. With the profile
 and the text-answer form of @secref["checking"], @racket[(transform (read-file "bo.json") #:validate "fsh/")]
 raises:
@@ -911,7 +913,7 @@ The map as text, in the language the specification defines and nothing else: the
 @c{/// url = '…'} and @c{/// name = '…'} metadata lines, urls and rule names in double quotes,
 the expressions of @tt{where}, @tt{check}, @tt{log} and @tt{default} in parentheses, one rule to a
 line. With @racket[structuremap->fml] it reads any StructureMap resource as the language
-(@c{raco fml --decompile}). A contained ConceptMap and a target's @tt{listRuleId} have no syntax
+(@c{fml --decompile}). A contained ConceptMap and a target's @tt{listRuleId} have no syntax
 in the specified language: a map holding one is written with the reference implementation's
 @tt{conceptmap} block (under a comment that says so) and @c{share <id>}. Over every corpus map and
 every StructureMap resource of the matchbox corpus, the text parses, compiles to the same
