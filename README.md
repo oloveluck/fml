@@ -1,9 +1,7 @@
 # fml — FHIR Mapping Language
 
-> Part of [fhir](https://github.com/oloveluck/fhir), a toolkit for AI agents on FHIR: an
-> agent reads and writes FHIR's languages, and the JSON is what they compile to. A map in the
-> mapping language is half the tokens of its StructureMap; a mistake is one line, at the rule,
-> with what would fix it.
+> One of the [FHIR languages](https://github.com/oloveluck/fhir), a set of small languages for health
+> data, built for people and AI agents: say how one shape of health data becomes another.
 
 Health data often arrives in one shape and is needed in another: a filled-in questionnaire that
 should become a Patient, a form of your own design that should become an Observation. The
@@ -30,8 +28,12 @@ $ fml qr2pat.map --transform qr.json
 
 ## Install
 
-Build the [fhir family's tools](https://github.com/oloveluck/fhir#install) once; `fml` is one of
-them. With Racket, `raco fml` is the same command.
+```bash
+curl -fsSL https://raw.githubusercontent.com/oloveluck/fhir/main/install.sh | sh
+```
+
+This installs `fml` and the [rest of the FHIR tools](https://github.com/oloveluck/fhir) as native
+binaries, for Linux (x86-64) and macOS. With Racket, `raco fml` is the same command.
 
 ## Documentation
 
