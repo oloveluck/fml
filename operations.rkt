@@ -7,10 +7,11 @@
 ;;; The map is `srcMap` (FHIR Mapping Language text), `sourceMap` (a StructureMap resource), or
 ;;; `source` (a canonical: a map registered in the process, a StructureMap in the current data source,
 ;;; or one in the packages). The content is read leniently into the R5 tower (the engine works on
-;;; typed nodes).
+;;; typed nodes); content in a logical model's shape is read by the model the map's `uses` names,
+;;; found where definitions are (the data source, the process, the packages).
 
 (require racket/string
-         (only-in fml/parser/ast fml-map-url)
+         (only-in fml/parser/ast fml-map-url fml-map-uses fml-use-url)
          (only-in fhir/r5/operations transform-definition)
          fhir/operation
          (only-in fhir/result/result ok? ok-value err-error)
@@ -20,7 +21,8 @@
          (only-in "error.rkt" fml-error-string)
          (only-in fml/parser/parse parse-fml)
          (only-in fml/structuremap structuremap->fml)
-         (only-in fml/transform run-map resolve-structure-map registered-structure-maps))
+         (only-in fml/transform run-map uses-types resolve-structure-map registered-structure-maps)
+         (only-in fhir/model/registry type-registered?))
 
 (provide $transform)
 
@@ -51,6 +53,12 @@
                                                                        url (string-join (registered-structure-maps) ", "))))]
              [else (operation-error "invalid" "$transform: give the map as srcMap (FML text), sourceMap (a StructureMap) or source (its canonical)")]))
      (define content (input in "content"))
+     ;; the map's structures before the content is read: one of them may be the content's
+     (uses-types m)
+     (define type (and (hash? content) (hash-ref content 'resourceType #f)))
+     (when (and (string? type) (not (type-registered? (string->symbol type))))
+       (operation-error "invalid" "$transform: the content is a `~a`, which is not a FHIR type, and no structure the map uses defines it here (~a)"
+                        type (if (null? (fml-map-uses m)) "the map has no `uses`" (string-append "the map uses " (string-join (map fml-use-url (fml-map-uses m)) ", ")))))
      (define node (from-json content #:lenient? #t))
      (unless (ok? node) (operation-error "invalid" "$transform: the content is not a FHIR resource"))
      (with-handlers ([exn:fail:diagnostic?
@@ -82,4 +90,24 @@
   (define ast (ok-value (parse-fml fml)))
   (check-equal? (hash-ref ($transform qr #:sourceMap (fml->structuremap ast)) 'gender) "female")
   (register-structure-map! ast)
-  (check-equal? (hash-ref (apply-operation "StructureMap/$transform" qr #:source (fml-map-url ast)) 'gender) "female"))
+  (check-equal? (hash-ref (apply-operation "StructureMap/$transform" qr #:source (fml-map-url ast)) 'gender) "female")
+
+  ;; content in a logical model's shape: read by the model, when something here defines it
+  (require (only-in fhir/data-source resources->data-source current-data-source))
+  (define (element path type) (hasheq 'id path 'path path 'min 0 'max "1" 'type (list (hasheq 'code type))))
+  (define form
+    (hasheq 'resourceType "StructureDefinition" 'url "http://example.org/StructureDefinition/IntakeSlip" 'name "IntakeSlip"
+            'status "active" 'kind "logical" 'abstract #f 'type "IntakeSlip"
+            'baseDefinition "http://hl7.org/fhir/StructureDefinition/Element" 'derivation "specialization"
+            'snapshot (hasheq 'element (list (hasheq 'id "IntakeSlip" 'path "IntakeSlip" 'min 0 'max "*") (element "IntakeSlip.sex" "string")))))
+  (define slip-map
+    (string-append "map \"http://example.org/StructureMap/slip\" = \"slip\"\n"
+                   "uses \"http://example.org/StructureDefinition/IntakeSlip\" alias Slip as source\n"
+                   "uses \"http://hl7.org/fhir/StructureDefinition/Patient\" alias Patient as target\n"
+                   "group slip(source src : Slip, target tgt : Patient) { src.sex as s -> tgt.gender = s \"sex\"; }\n"))
+  (define slip (hasheq 'resourceType "IntakeSlip" 'sex "female"))
+  (check-exn #rx"the content is a `IntakeSlip`, which is not a FHIR type.*example.org/StructureDefinition/IntakeSlip"
+             (lambda () ($transform slip #:srcMap slip-map)))
+  (check-equal? (parameterize ([current-data-source (resources->data-source (list form))])
+                  (hash-ref ($transform slip #:srcMap slip-map) 'gender))
+                "female"))

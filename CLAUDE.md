@@ -907,3 +907,9 @@ Here: the StructureMap's transforms, list modes, group type modes and input mode
 (`specified-transforms` in check.rkt is `codes:map-transform`), a ConceptMap's relationship is
 R5's and an R4 equivalence is read through R4's set, `id()`'s type system is the identifier-type
 set's code system (`code-set-systems`), and `cp()`'s inferred system is a contact point system code.
+
+## A shape nothing defines is said (2027-01-01)
+`fml check` warns once, at its `uses` line, for each structure nothing here defines (cli.rkt `missing`): a map
+over shapes of one's own was "0 findings" when `--structures` was forgotten. Only the command line says it: a
+module or a workspace may be given the definition later. And `$transform` resolves the map's `uses` before it
+reads the content (`operations.rkt`), so content in a logical model's shape is read by that model.

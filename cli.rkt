@@ -29,7 +29,8 @@
          (only-in fml/check check-map check-map/examples profiles-from)
          (only-in fml/schema ensure-types! core-package)
          (only-in fhir/sd/sd-index current-sd-packages)
-         (only-in racket/list append-map)
+         (only-in racket/list append-map last)
+         (only-in fml/parser/ast fml-map-uses fml-use-url)
          (only-in fhir/diagnostic diagnostic-severity)
          (only-in "error.rkt" fml-error-diagnostic fml-error-message)
          (only-in fhir/diagnostic diagnostic diagnostic-loc loc loc-source emit-diagnostics format-flag
@@ -112,6 +113,14 @@
       ;; resourceType first, as FHIR writes it; `--indent`: indented as a program's write-fhir-json prints
       (displayln (fhir-json->string (run-map m (ok-value r)) #:indent indent)))))
 
+;; uses-loc : text file url -> loc   where the map's text names a structure
+(define (uses-loc text file url)
+  (define at (caar (or (regexp-match-positions (regexp-quote (string-append "\"" url "\"")) text) '((0 . 0)))))
+  (define before (substring text 0 at))
+  (define line (add1 (for/sum ([c (in-string before)]) (if (char=? c #\newline) 1 0))))
+  (define column (add1 (string-length (last (regexp-split #rx"\n" before)))))
+  (loc file line column (add1 at) (+ 2 (string-length url))))
+
 ;; check-file : map-file options -> void   the static findings, then the examples validated; exit 1 on an error
 (define (check-file file opts)
   (ensure-types! (current-fhir-version))
@@ -130,7 +139,17 @@
   (define (profiles) (append-map profiles-from (hash-ref opts "--profile" '())))
   (parameterize ([current-data-source (structures-source structures)])
     (define held (profiles))
-    (define ds (append (check-map m #:source file)
+    (define found (uses-types m))
+    ;; a structure nothing here defines leaves every path through it undecided: a clean answer said
+    ;; nothing of it
+    (define missing
+      (for/list ([u (in-list (fml-map-uses m))] #:unless (hash-ref found (last (string-split (car (string-split (fml-use-url u) "|")) "/")) #f))
+        (diagnostic 'fml 'check 'warning
+                    (format "nothing here defines ~a, so the paths through it are not checked (--structures names the file or folder that does)"
+                            (fml-use-url u))
+                    (uses-loc src file (fml-use-url u)))))
+    (define ds (append missing
+                       (check-map m #:source file)
                        (if (null? examples) '() (check-map/examples m examples #:profiles held #:source file #:names example-files))))
     (emit-diagnostics ds #:format (current-format) #:text-of (lambda (_) src))
     (when (eq? (current-format) 'text)

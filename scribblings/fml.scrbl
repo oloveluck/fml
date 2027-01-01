@@ -348,7 +348,8 @@ nocode.map: 1 finding
 @item{a way of writing the specification no longer has (@secref["older"]), also a warning.}]
 
 The command ends with status 1 when there is an error and 0 when there are only warnings. What the
-check cannot decide, it does not report: a type whose definition it cannot find is left alone.
+check cannot decide, it does not report. When a map uses a shape whose definition it cannot find, one
+warning says so, and paths through that shape are not checked.
 
 @subsection{On examples}
 
@@ -511,13 +512,13 @@ $ fsh intake
   IntakeForm-intake-1.json
   StructureMap-IntakeToBP.json
   ImplementationGuide-example.intake.json
-fsh: wrote 5 artifact(s) to intake/fsh-generated
+fsh: wrote 5 files to intake/fsh-generated
 $ fml intake/IntakeToBP.map --transform form.json --structures intake/fsh-generated
 {"resourceType":"Observation","status":"final","code":{"coding":[{"system":"http://loinc.org","code":"85354-9","display":"Blood pressure panel"}]},"subject":{"reference":"Patient/p1"},"effectiveDateTime":"2024-03-01T09:00:00Z","component":[ … ]}
 }|
 
-@c{fml check} takes @c{--structures} too. Without it, a map over shapes the check cannot find
-gets no findings, because nothing can be decided about them.
+@c{fml check} takes @c{--structures} too. Without it, the check warns that it cannot find the shape
+and leaves the paths through it unchecked.
 
 @subsection{As one package}
 
@@ -801,9 +802,8 @@ the import that was not found.}
 @item{@bold{Only @tt{share} among the target list modes has an effect.} Of the words that can
 follow a target (@tt{first}, @tt{last}, @tt{share}, @tt{single}), only @tt{share} changes what a
 run does. The others are kept in the StructureMap and otherwise ignored.}
-@item{@bold{What cannot be decided is not reported.} The check says nothing about a type whose
-definition it cannot find, so a clean check of a map over your own shapes means something only
-when their definitions were given.}]
+@item{@bold{What cannot be decided is not reported.} The check cannot judge a path through a shape
+whose definition it cannot find. It warns once for each such shape.}]
 
 @section[#:tag "words"]{Words used here}
 
