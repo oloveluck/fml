@@ -1,5 +1,10 @@
 # fml — FHIR Mapping Language
 
+[![CI](https://img.shields.io/github/actions/workflow/status/oloveluck/fml/docs.yml?branch=main&label=CI)](https://github.com/oloveluck/fml/actions/workflows/docs.yml)
+[![Install fml](https://img.shields.io/badge/install-fml-aa00ff)](#install)
+[![Documentation](https://img.shields.io/badge/read-documentation-blue)](https://oloveluck.github.io/fml/)
+[![MIT License](https://img.shields.io/badge/license-MIT-green)](https://github.com/oloveluck/fml/blob/main/LICENSE)
+
 > One of the [FHIR languages](https://github.com/oloveluck/fhir), a set of small languages for health
 > data, built for people and AI agents: say how one shape of health data becomes another.
 
